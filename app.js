@@ -1,6 +1,33 @@
 (() => {
   const STORAGE_KEY = "team_progress_tracker_v3";
+  const THEME_KEY = "team_pulse_theme";
   const STATUSES = ["To Do", "In Progress", "In Review", "Done"];
+
+  // ---- Theme Toggle (Dark / Light) ----
+  function applyTheme(theme) {
+    const resolved = theme === "dark" ? "dark" : "light";
+    document.documentElement.setAttribute("data-theme", resolved);
+    const sun = document.getElementById("iconSun");
+    const moon = document.getElementById("iconMoon");
+    if (sun && moon) {
+      sun.classList.toggle("hidden", resolved !== "dark");
+      moon.classList.toggle("hidden", resolved === "dark");
+    }
+    try {
+      localStorage.setItem(THEME_KEY, resolved);
+    } catch (_) {}
+  }
+
+  function initTheme() {
+    let saved = null;
+    try {
+      saved = localStorage.getItem(THEME_KEY);
+    } catch (_) {}
+    if (!saved) {
+      saved = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+    }
+    applyTheme(saved);
+  }
 
   // ---- Date Helpers (always local timezone) ----
   function getTodayISO() {
@@ -30,6 +57,29 @@
       .replace(/'/g, "&#39;");
   }
 
+  function getInitials(name) {
+    const parts = String(name || "").trim().split(/\s+/).filter(Boolean);
+    if (parts.length === 0) return "?";
+    if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+    return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+  }
+
+  function getAvatarStyle(name) {
+    const palettes = [
+      ["#eef2ff", "#4338ca"],
+      ["#ecfeff", "#0e7490"],
+      ["#f0fdf4", "#15803d"],
+      ["#fef3c7", "#b45309"],
+      ["#fce7f3", "#be185d"],
+      ["#f3e8ff", "#7e22ce"],
+    ];
+    let hash = 0;
+    const str = String(name || "");
+    for (let i = 0; i < str.length; i++) hash = (hash * 31 + str.charCodeAt(i)) >>> 0;
+    const [bg, fg] = palettes[hash % palettes.length];
+    return `background:${bg};color:${fg};`;
+  }
+
   function statusClass(status) {
     switch (status) {
       case "In Progress": return "status-progress";
@@ -37,6 +87,14 @@
       case "Done": return "status-done";
       default: return "status-todo";
     }
+  }
+
+  function daysOverdue(endDateIso) {
+    if (!endDateIso) return 0;
+    const [y1, m1, d1] = endDateIso.split("-").map(Number);
+    const [y2, m2, d2] = getTodayISO().split("-").map(Number);
+    const diffMs = new Date(y2, m2 - 1, d2) - new Date(y1, m1 - 1, d1);
+    return Math.max(0, Math.round(diffMs / 86400000));
   }
 
   function isOverdue(subtask) {
@@ -134,6 +192,9 @@
       if (raw) {
         const parsed = JSON.parse(raw);
         if (Array.isArray(parsed.members) && Array.isArray(parsed.tasks)) {
+          if (!parsed.managerNotes || typeof parsed.managerNotes !== "object") {
+            parsed.managerNotes = {};
+          }
           return parsed;
         }
       }
@@ -143,6 +204,7 @@
     return {
       members: defaultMembers(),
       tasks: [],
+      managerNotes: {},
     };
   }
 
@@ -161,7 +223,10 @@
 
   function updateSyncBadge(text, isLinked) {
     const badge = document.getElementById("excelStatusBadge");
-    badge.textContent = text;
+    if (!badge) return;
+    const textEl = badge.querySelector(".sync-text");
+    if (textEl) textEl.textContent = text;
+    else badge.textContent = text;
     badge.classList.toggle("linked", Boolean(isLinked));
   }
 
@@ -173,6 +238,29 @@
     toastTimer = setTimeout(() => el.classList.add("hidden"), 2800);
   }
 
+  // ---- Custom Confirm Popup ----
+  let confirmResolver = null;
+
+  function showConfirm({ title = "Confirm Delete", message = "Are you sure?", confirmText = "Delete" }) {
+    return new Promise((resolve) => {
+      confirmResolver = resolve;
+      document.getElementById("confirmModalTitle").textContent = title;
+      document.getElementById("confirmModalMessage").textContent = message;
+      document.getElementById("btnConfirmOk").textContent = confirmText;
+      document.getElementById("confirmModal").classList.remove("hidden");
+      document.getElementById("btnConfirmOk").focus();
+    });
+  }
+
+  function closeConfirm(result) {
+    document.getElementById("confirmModal").classList.add("hidden");
+    if (confirmResolver) {
+      const fn = confirmResolver;
+      confirmResolver = null;
+      fn(Boolean(result));
+    }
+  }
+
   function getMemberById(id) {
     return state.members.find((m) => m.id === id) || { id, name: "Unknown", location: "", role: "", project: "" };
   }
@@ -181,10 +269,79 @@
     return [...new Set(state.members.map((m) => getMemberProjectOrRole(m)).filter(Boolean))].sort();
   }
 
+  // ---- Left Team Sidebar ----
+  function closeMobileSidebar() {
+    const sb = document.getElementById("teamSidebar");
+    const bd = document.getElementById("sidebarBackdrop");
+    if (sb) sb.classList.remove("open");
+    if (bd) bd.classList.add("hidden");
+  }
+
+  function openMobileSidebar() {
+    const sb = document.getElementById("teamSidebar");
+    const bd = document.getElementById("sidebarBackdrop");
+    if (sb) sb.classList.add("open");
+    if (bd) bd.classList.remove("hidden");
+  }
+
+  function renderSidebar() {
+    const listEl = document.getElementById("sidebarMemberList");
+    const summaryEl = document.getElementById("sidebarUpdatedSummary");
+    const searchEl = document.getElementById("sidebarMemberSearch");
+    if (!listEl) return;
+
+    const today = getTodayISO();
+    const updatedSet = new Set(state.tasks.filter((t) => t.entryDate === today).map((t) => t.memberId));
+    if (summaryEl) {
+      summaryEl.textContent = `${updatedSet.size} / ${state.members.length} updated today`;
+    }
+
+    const activeMemberId = document.getElementById("entryMemberSelect").value;
+    const query = (searchEl ? searchEl.value : "").trim().toLowerCase();
+
+    const filtered = state.members.filter((m) => {
+      if (!query) return true;
+      const hay = `${m.name} ${getMemberProjectOrRole(m)} ${m.role || ""}`.toLowerCase();
+      return hay.includes(query);
+    });
+
+    if (filtered.length === 0) {
+      listEl.innerHTML = `<div class="empty-state">No matching members</div>`;
+      return;
+    }
+
+    listEl.innerHTML = filtered
+      .map((m) => {
+        const isUpdated = updatedSet.has(m.id);
+        const isActive = m.id === activeMemberId;
+        return `
+          <button type="button" class="sidebar-item ${isActive ? "active" : ""}" data-member-id="${escapeHtml(m.id)}">
+            <span class="avatar" style="${getAvatarStyle(m.name)}">${escapeHtml(getInitials(m.name))}</span>
+            <span class="sidebar-item-text">
+              <div class="sidebar-item-name">${escapeHtml(m.name)}</div>
+              <div class="sidebar-item-sub">${escapeHtml(getMemberProjectOrRole(m))}</div>
+            </span>
+            <span class="sidebar-status-dot ${isUpdated ? "updated" : "pending"}" title="${isUpdated ? "Updated today" : "Pending update"}"></span>
+          </button>
+        `;
+      })
+      .join("");
+
+    listEl.querySelectorAll(".sidebar-item").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.getElementById("entryMemberSelect").value = btn.dataset.memberId;
+        closeMobileSidebar();
+        switchView("entry");
+      });
+    });
+  }
+
   // ---- Navigation ----
   function switchView(viewName) {
     document.querySelectorAll(".tab-btn").forEach((b) => {
-      b.classList.toggle("active", b.dataset.view === viewName);
+      const isActive = b.dataset.view === viewName;
+      b.classList.toggle("active", isActive);
+      b.setAttribute("aria-selected", String(isActive));
     });
     document.querySelectorAll(".view").forEach((v) => {
       v.classList.toggle("active", v.id === `view-${viewName}`);
@@ -192,6 +349,7 @@
     if (viewName === "entry") renderEntryView();
     if (viewName === "standup") renderStandupView();
     if (viewName === "board") renderBoardView();
+    if (viewName === "manager") renderManagerView();
   }
 
   // ---- Populate Dropdowns ----
@@ -229,7 +387,7 @@
 
     document.getElementById("btnTeamSettings").textContent = `Team (${state.members.length})`;
     const standupTab = document.getElementById("tabStandupBtn");
-    if (standupTab) standupTab.textContent = `Daily Stand-up (${state.members.length})`;
+    if (standupTab) standupTab.textContent = `Stand-up (${state.members.length})`;
   }
 
   // ---- VIEW 1: DAILY ENTRY ----
@@ -239,21 +397,44 @@
     const row = document.createElement("div");
     row.className = "subtask-row";
     row.innerHTML = `
-      <input type="text" class="st-name" placeholder="Sub-task name" value="${escapeHtml(initial.name || "")}" required />
-      <input type="date" class="st-start" title="Start Date" value="${escapeHtml(initial.startDate || today)}" required />
-      <input type="date" class="st-end" title="End Date" value="${escapeHtml(initial.endDate || today)}" required />
-      <select class="st-status" title="Status">
-        ${STATUSES.map((s) => `<option value="${s}" ${initial.status === s ? "selected" : ""}>${s}</option>`).join("")}
-      </select>
-      <input type="text" class="st-remarks" placeholder="Remarks (optional)" value="${escapeHtml(initial.remarks || "")}" />
-      <button type="button" class="btn btn-ghost btn-sm btn-remove-row" title="Remove sub-task">&times;</button>
+      <div class="subtask-field subtask-field-name">
+        <label>Sub-task</label>
+        <input type="text" class="st-name" placeholder="Sub-task name" value="${escapeHtml(initial.name || "")}" required />
+      </div>
+      <div class="subtask-field">
+        <label>Start Date</label>
+        <input type="date" class="st-start" value="${escapeHtml(initial.startDate || today)}" required />
+      </div>
+      <div class="subtask-field">
+        <label>End Date</label>
+        <input type="date" class="st-end" value="${escapeHtml(initial.endDate || today)}" required />
+      </div>
+      <div class="subtask-field">
+        <label>Status</label>
+        <select class="st-status">
+          ${STATUSES.map((s) => `<option value="${s}" ${initial.status === s ? "selected" : ""}>${s}</option>`).join("")}
+        </select>
+      </div>
+      <div class="subtask-field subtask-field-remarks">
+        <label>Remarks</label>
+        <input type="text" class="st-remarks" placeholder="Optional remarks" value="${escapeHtml(initial.remarks || "")}" />
+      </div>
+      <button type="button" class="btn btn-ghost btn-icon btn-remove-row" title="Remove sub-task" aria-label="Remove sub-task">&times;</button>
     `;
-    row.querySelector(".btn-remove-row").addEventListener("click", () => {
-      if (container.children.length > 1) {
-        row.remove();
-      } else {
+    row.querySelector(".btn-remove-row").addEventListener("click", async () => {
+      if (container.children.length <= 1) {
         showToast("At least one sub-task is required.");
+        return;
       }
+      const typedName = row.querySelector(".st-name").value.trim();
+      const ok = await showConfirm({
+        title: "Remove Sub-task Row",
+        message: typedName
+          ? `Remove sub-task "${typedName}" from the form?`
+          : "Remove this sub-task row from the form?",
+        confirmText: "Remove",
+      });
+      if (ok) row.remove();
     });
     container.appendChild(row);
   }
@@ -379,6 +560,29 @@
     document.getElementById("memberPodBadge").textContent = getMemberProjectOrRole(member);
     document.getElementById("memberTasksHeading").textContent = `Tasks for ${member.name}`;
 
+    const avatarEl = document.getElementById("activeMemberAvatar");
+    if (avatarEl) {
+      avatarEl.textContent = getInitials(member.name);
+      avatarEl.setAttribute("style", getAvatarStyle(member.name));
+    }
+
+    const memberTasksAll = state.tasks.filter((t) => t.memberId === memberId);
+    const allSubs = memberTasksAll.flatMap((t) => t.subtasks);
+    const miniStatsEl = document.getElementById("memberMiniStats");
+    if (miniStatsEl) {
+      const inProg = allSubs.filter((s) => s.status === "In Progress").length;
+      const inRev = allSubs.filter((s) => s.status === "In Review").length;
+      const done = allSubs.filter((s) => s.status === "Done").length;
+      const overdue = allSubs.filter((s) => isOverdue(s)).length;
+      miniStatsEl.innerHTML = `
+        <div class="mini-stat"><div class="mini-stat-val">${inProg}</div><div class="mini-stat-lbl">In Progress</div></div>
+        <div class="mini-stat"><div class="mini-stat-val">${inRev}</div><div class="mini-stat-lbl">In Review</div></div>
+        <div class="mini-stat"><div class="mini-stat-val" style="color:var(--success);">${done}</div><div class="mini-stat-lbl">Done</div></div>
+        <div class="mini-stat"><div class="mini-stat-val" style="${overdue ? "color:var(--danger);" : ""}">${overdue}</div><div class="mini-stat-lbl">Overdue</div></div>
+      `;
+    }
+
+    renderSidebar();
     updateTaskMatchHint();
 
     const statusFilter = document.getElementById("entryStatusFilter").value;
@@ -409,20 +613,20 @@
           const overdueHtml = isOverdue(sub) ? `<span class="overdue-tag">Overdue</span>` : "";
           return `
             <tr data-task-id="${escapeHtml(task.id)}" data-sub-id="${escapeHtml(sub.id)}">
-              <td>
+              <td data-label="Sub-task">
                 <input type="text" class="inline-input edit-sub-name" value="${escapeHtml(sub.name)}" />
                 ${overdueHtml}
               </td>
-              <td><input type="date" class="inline-input edit-sub-start" value="${escapeHtml(sub.startDate)}" /></td>
-              <td><input type="date" class="inline-input edit-sub-end" value="${escapeHtml(sub.endDate)}" /></td>
-              <td>
+              <td data-label="Start Date"><input type="date" class="inline-input edit-sub-start" value="${escapeHtml(sub.startDate)}" /></td>
+              <td data-label="End Date"><input type="date" class="inline-input edit-sub-end" value="${escapeHtml(sub.endDate)}" /></td>
+              <td data-label="Status">
                 <select class="inline-input edit-sub-status">
                   ${STATUSES.map((s) => `<option value="${s}" ${sub.status === s ? "selected" : ""}>${s}</option>`).join("")}
                 </select>
               </td>
-              <td><input type="text" class="inline-input edit-sub-remarks" placeholder="Remarks..." value="${escapeHtml(sub.remarks || "")}" /></td>
-              <td>
-                <button type="button" class="btn btn-ghost btn-sm btn-del-sub" title="Delete sub-task">&times;</button>
+              <td data-label="Remarks"><input type="text" class="inline-input edit-sub-remarks" placeholder="Remarks..." value="${escapeHtml(sub.remarks || "")}" /></td>
+              <td data-label="">
+                <button type="button" class="btn btn-ghost btn-icon btn-del-sub" title="Delete sub-task" aria-label="Delete sub-task">&times;</button>
               </td>
             </tr>
           `;
@@ -479,12 +683,18 @@
         tr.querySelector(".edit-sub-status").addEventListener("change", () => { commitEdit(); renderEntryView(); });
         tr.querySelector(".edit-sub-remarks").addEventListener("change", commitEdit);
 
-        tr.querySelector(".btn-del-sub").addEventListener("click", () => {
+        tr.querySelector(".btn-del-sub").addEventListener("click", async () => {
+          const ok = await showConfirm({
+            title: "Delete Sub-task",
+            message: `Are you sure you want to delete sub-task "${subObj.name}" from "${task.taskName}"?`,
+            confirmText: "Delete Sub-task",
+          });
+          if (!ok) return;
           task.subtasks = task.subtasks.filter((s) => s.id !== subId);
           task.entryDate = getTodayISO();
           saveState();
           renderEntryView();
-          showToast("Sub-task removed.");
+          showToast("Sub-task deleted.");
         });
       });
 
@@ -506,8 +716,13 @@
         showToast("Sub-task added.");
       });
 
-      card.querySelector(".btn-del-task").addEventListener("click", () => {
-        if (!confirm(`Delete task "${task.taskName}" and all its sub-tasks?`)) return;
+      card.querySelector(".btn-del-task").addEventListener("click", async () => {
+        const ok = await showConfirm({
+          title: "Delete Task",
+          message: `Are you sure you want to delete task "${task.taskName}" and all ${task.subtasks.length} sub-task(s)?`,
+          confirmText: "Delete Task",
+        });
+        if (!ok) return;
         state.tasks = state.tasks.filter((t) => t.id !== task.id);
         saveState();
         renderEntryView();
@@ -634,12 +849,15 @@
 
       card.innerHTML = `
         <div class="member-card-header">
-          <div>
-            <div class="member-name">${escapeHtml(member.name)}</div>
-            <span class="pod-pill" style="margin-top:3px;">${escapeHtml(getMemberProjectOrRole(member))}</span>
+          <div class="member-identity">
+            <div class="avatar" style="${getAvatarStyle(member.name)}">${escapeHtml(getInitials(member.name))}</div>
+            <div style="min-width:0;">
+              <div class="member-name">${escapeHtml(member.name)}</div>
+              <span class="pod-pill" style="margin-top:3px;">${escapeHtml(getMemberProjectOrRole(member))}</span>
+            </div>
           </div>
-          <div style="display:flex; align-items:center; gap:6px;">
-            <span class="update-badge ${hasUpdated ? "yes" : "no"}">${hasUpdated ? "Updated Today" : "Pending"}</span>
+          <div class="member-header-right">
+            <span class="update-badge ${hasUpdated ? "yes" : "no"}">${hasUpdated ? "Updated" : "Pending"}</span>
             <button type="button" class="btn btn-secondary btn-sm btn-jump-entry">Update</button>
           </div>
         </div>
@@ -709,7 +927,10 @@
           <div class="kanban-parent-task">${escapeHtml(task.taskName)}</div>
           <div class="kanban-card-title">${escapeHtml(sub.name)}${isOverdue(sub) ? `<span class="overdue-tag">Overdue</span>` : ""}</div>
           <div class="kanban-meta">
-            <span><strong>${escapeHtml(member.name)}</strong></span>
+            <span class="kanban-owner">
+              <span class="avatar avatar-sm" style="${getAvatarStyle(member.name)}">${escapeHtml(getInitials(member.name))}</span>
+              ${escapeHtml(member.name)}
+            </span>
             <span>${escapeHtml(sub.startDate)} &rarr; ${escapeHtml(sub.endDate)}</span>
           </div>
           ${sub.remarks ? `<div class="standup-remarks">${escapeHtml(sub.remarks)}</div>` : ""}
@@ -769,6 +990,248 @@
         }
       });
     });
+  }
+
+  // ---- VIEW 4: MANAGER DAILY VIEW ----
+  function getTodayManagerNote() {
+    const today = getTodayISO();
+    if (!state.managerNotes) state.managerNotes = {};
+    if (!state.managerNotes[today]) {
+      state.managerNotes[today] = { priorities: "", blockers: "", followups: "" };
+    }
+    return state.managerNotes[today];
+  }
+
+  function renderManagerView() {
+    const today = getTodayISO();
+    const dateSub = document.getElementById("managerDateSubtitle");
+    const logDate = document.getElementById("managerLogDate");
+    if (dateSub) dateSub.textContent = `Daily health check for ${today} across ${state.members.length} team members`;
+    if (logDate) logDate.textContent = today;
+
+    const updatedSet = new Set(state.tasks.filter((t) => t.entryDate === today).map((t) => t.memberId));
+    const pendingMembers = state.members.filter((m) => !updatedSet.has(m.id));
+
+    const overdueItems = [];
+    const reviewItems = [];
+    let totalSubs = 0, inProg = 0, doneCount = 0;
+
+    state.tasks.forEach((task) => {
+      const member = getMemberById(task.memberId);
+      task.subtasks.forEach((sub) => {
+        totalSubs++;
+        if (sub.status === "In Progress") inProg++;
+        if (sub.status === "Done") doneCount++;
+        if (isOverdue(sub)) overdueItems.push({ task, sub, member, lateDays: daysOverdue(sub.endDate) });
+        if (sub.status === "In Review") reviewItems.push({ task, sub, member });
+      });
+    });
+
+    overdueItems.sort((a, b) => b.lateDays - a.lateDays);
+
+    const kpiEl = document.getElementById("managerKpis");
+    if (kpiEl) {
+      const pct = state.members.length ? Math.round((updatedSet.size / state.members.length) * 100) : 0;
+      kpiEl.innerHTML = `
+        <div class="kpi-card">
+          <div class="kpi-label">Check-in Rate Today</div>
+          <div class="kpi-value primary">${updatedSet.size} / ${state.members.length} <span style="font-size:13px;font-weight:600;color:var(--muted);">(${pct}%)</span></div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Overdue Sub-tasks</div>
+          <div class="kpi-value ${overdueItems.length ? "danger" : "success"}">${overdueItems.length}</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Waiting in Review</div>
+          <div class="kpi-value">${reviewItems.length}</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Active In Progress</div>
+          <div class="kpi-value">${inProg}</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Completed (Done)</div>
+          <div class="kpi-value success">${doneCount} / ${totalSubs}</div>
+        </div>
+      `;
+    }
+
+    // Overdue list
+    const overdueBadge = document.getElementById("managerOverdueBadge");
+    const overdueList = document.getElementById("managerOverdueList");
+    if (overdueBadge) overdueBadge.textContent = `${overdueItems.length} overdue`;
+    if (overdueList) {
+      if (overdueItems.length === 0) {
+        overdueList.innerHTML = `<div class="empty-state">No overdue sub-tasks. Everything is on schedule!</div>`;
+      } else {
+        overdueList.innerHTML = overdueItems
+          .map(
+            ({ task, sub, member, lateDays }) => `
+            <div class="attention-item">
+              <div class="attention-item-main">
+                <div class="attention-title">
+                  ${escapeHtml(sub.name)}
+                  <span class="overdue-tag">${lateDays}d late</span>
+                </div>
+                <div class="attention-meta">
+                  <strong>${escapeHtml(member.name)}</strong> (${escapeHtml(getMemberProjectOrRole(member))}) &bull; ${escapeHtml(task.taskName)} &bull; Due ${escapeHtml(sub.endDate)}
+                </div>
+                ${sub.remarks ? `<div class="standup-remarks">${escapeHtml(sub.remarks)}</div>` : ""}
+              </div>
+              <button type="button" class="btn btn-secondary btn-sm btn-mgr-jump" data-member-id="${escapeHtml(member.id)}">Open</button>
+            </div>
+          `
+          )
+          .join("");
+      }
+    }
+
+    // Pending updates
+    const pendingBadge = document.getElementById("managerPendingBadge");
+    const pendingList = document.getElementById("managerPendingList");
+    if (pendingBadge) pendingBadge.textContent = `${pendingMembers.length} pending`;
+    if (pendingList) {
+      if (pendingMembers.length === 0) {
+        pendingList.innerHTML = `<div class="hint" style="color:var(--success);font-weight:600;">All ${state.members.length} team members have updated today!</div>`;
+      } else {
+        pendingList.innerHTML = pendingMembers
+          .map(
+            (m) => `
+            <button type="button" class="pending-chip btn-mgr-jump" data-member-id="${escapeHtml(m.id)}">
+              <span class="avatar avatar-sm" style="${getAvatarStyle(m.name)}">${escapeHtml(getInitials(m.name))}</span>
+              <span>${escapeHtml(m.name)}</span>
+              <span style="color:var(--muted);font-weight:500;">(${escapeHtml(getMemberProjectOrRole(m))})</span>
+            </button>
+          `
+          )
+          .join("");
+      }
+    }
+
+    // In Review list
+    const reviewList = document.getElementById("managerReviewList");
+    if (reviewList) {
+      if (reviewItems.length === 0) {
+        reviewList.innerHTML = `<div class="hint">No items currently waiting in review.</div>`;
+      } else {
+        reviewList.innerHTML = reviewItems
+          .map(
+            ({ task, sub, member }) => `
+            <div class="attention-item">
+              <div class="attention-item-main">
+                <div class="attention-title">${escapeHtml(sub.name)}</div>
+                <div class="attention-meta">
+                  <strong>${escapeHtml(member.name)}</strong> (${escapeHtml(getMemberProjectOrRole(member))}) &bull; ${escapeHtml(task.taskName)}
+                </div>
+                ${sub.remarks ? `<div class="standup-remarks">${escapeHtml(sub.remarks)}</div>` : ""}
+              </div>
+              <button type="button" class="btn btn-secondary btn-sm btn-mgr-jump" data-member-id="${escapeHtml(member.id)}">Open</button>
+            </div>
+          `
+          )
+          .join("");
+      }
+    }
+
+    // Jump buttons
+    document.querySelectorAll("#view-manager .btn-mgr-jump").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.getElementById("entryMemberSelect").value = btn.dataset.memberId;
+        switchView("entry");
+      });
+    });
+
+    // Project-by-Project Health Grid
+    const projGrid = document.getElementById("managerProjectGrid");
+    if (projGrid) {
+      const groups = getUniqueGroups();
+      projGrid.innerHTML = groups
+        .map((group) => {
+          const gMembers = state.members.filter((m) => getMemberProjectOrRole(m) === group);
+          const gMemberIds = new Set(gMembers.map((m) => m.id));
+          const gSubs = state.tasks.filter((t) => gMemberIds.has(t.memberId)).flatMap((t) => t.subtasks);
+          const gDone = gSubs.filter((s) => s.status === "Done").length;
+          const gProg = gSubs.filter((s) => s.status === "In Progress").length;
+          const gRev = gSubs.filter((s) => s.status === "In Review").length;
+          const gOver = gSubs.filter((s) => isOverdue(s)).length;
+          const pct = gSubs.length ? Math.round((gDone / gSubs.length) * 100) : 0;
+
+          const avatarsHtml = gMembers
+            .map((m) => {
+              const upd = updatedSet.has(m.id);
+              return `<span class="avatar avatar-sm" style="${getAvatarStyle(m.name)};border:2px solid ${upd ? "var(--success)" : "var(--warning)"};" title="${escapeHtml(m.name)} — ${upd ? "Updated today" : "Pending"}">${escapeHtml(getInitials(m.name))}</span>`;
+            })
+            .join("");
+
+          return `
+            <div class="project-health-card">
+              <div class="project-health-top">
+                <span class="project-health-name">${escapeHtml(group)}</span>
+                <span class="project-pill">${pct}% done</span>
+              </div>
+              <div class="progress-track"><div class="progress-fill" style="width:${pct}%;"></div></div>
+              <div class="project-stats-row">
+                <span>In Progress: <strong>${gProg}</strong></span>
+                <span>Review: <strong>${gRev}</strong></span>
+                <span>Done: <strong>${gDone}/${gSubs.length}</strong></span>
+                <span style="${gOver ? "color:var(--danger);font-weight:700;" : ""}">Overdue: ${gOver}</span>
+              </div>
+              <div class="project-avatars">${avatarsHtml}</div>
+            </div>
+          `;
+        })
+        .join("");
+    }
+
+    // Load today's manager notes
+    const note = getTodayManagerNote();
+    document.getElementById("notePriorities").value = note.priorities || "";
+    document.getElementById("noteBlockers").value = note.blockers || "";
+    document.getElementById("noteFollowups").value = note.followups || "";
+  }
+
+  function copyDailySummaryToClipboard() {
+    const today = getTodayISO();
+    const updatedSet = new Set(state.tasks.filter((t) => t.entryDate === today).map((t) => t.memberId));
+    const lines = [];
+    lines.push(`Daily Team Progress Summary — ${today}`);
+    lines.push(`Check-ins: ${updatedSet.size}/${state.members.length} members updated`);
+    lines.push("");
+
+    getUniqueGroups().forEach((group) => {
+      const gMembers = state.members.filter((m) => getMemberProjectOrRole(m) === group);
+      const gIds = new Set(gMembers.map((m) => m.id));
+      const gTasks = state.tasks.filter((t) => gIds.has(t.memberId));
+      lines.push(`[${group}]`);
+      if (gTasks.length === 0) {
+        lines.push(`  - No updates logged yet`);
+      } else {
+        gTasks.forEach((t) => {
+          const m = getMemberById(t.memberId);
+          t.subtasks.forEach((s) => {
+            const late = isOverdue(s) ? " [OVERDUE]" : "";
+            const rem = s.remarks ? ` — ${s.remarks}` : "";
+            lines.push(`  - ${m.name}: ${t.taskName} > ${s.name} (${s.status}${late})${rem}`);
+          });
+        });
+      }
+      lines.push("");
+    });
+
+    const note = getTodayManagerNote();
+    if (note.priorities) lines.push(`Top Deliverables:\n${note.priorities}\n`);
+    if (note.blockers) lines.push(`Blockers / Escalations:\n${note.blockers}\n`);
+    if (note.followups) lines.push(`Follow-ups:\n${note.followups}`);
+
+    const summaryText = lines.join("\n").trim();
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(summaryText).then(
+        () => showToast("Daily summary copied to clipboard!"),
+        () => showToast("Could not copy automatically.")
+      );
+    } else {
+      prompt("Copy daily summary:", summaryText);
+    }
   }
 
   // ---- EXCEL (.xlsx) EXPORT / IMPORT / DIRECT LOCAL FILE SYNC ----
@@ -871,6 +1334,20 @@
     ];
     XLSX.utils.book_append_sheet(wb, wsSummary, "Daily_Summary");
 
+    // Sheet 4: Manager_Notes
+    const noteEntries = Object.entries(state.managerNotes || {}).sort((a, b) => b[0].localeCompare(a[0]));
+    const noteRows = noteEntries.length
+      ? noteEntries.map(([date, n]) => ({
+          "Date": date,
+          "Top Deliverables": n.priorities || "",
+          "Blockers & Escalations": n.blockers || "",
+          "Follow-ups / 1:1 Notes": n.followups || "",
+        }))
+      : [{ "Date": today, "Top Deliverables": "", "Blockers & Escalations": "", "Follow-ups / 1:1 Notes": "" }];
+    const wsNotes = XLSX.utils.json_to_sheet(noteRows);
+    wsNotes["!cols"] = [{ wch: 12 }, { wch: 36 }, { wch: 36 }, { wch: 36 }];
+    XLSX.utils.book_append_sheet(wb, wsNotes, "Manager_Notes");
+
     return wb;
   }
 
@@ -944,6 +1421,22 @@
         });
       }
     });
+
+    // 3. Parse Manager_Notes if present
+    if (wb.SheetNames.includes("Manager_Notes")) {
+      const notesJson = XLSX.utils.sheet_to_json(wb.Sheets["Manager_Notes"], { defval: "" });
+      const parsedNotes = {};
+      notesJson.forEach((r) => {
+        const dt = String(r["Date"] || "").trim();
+        if (!dt) return;
+        parsedNotes[dt] = {
+          priorities: String(r["Top Deliverables"] || "").trim(),
+          blockers: String(r["Blockers & Escalations"] || "").trim(),
+          followups: String(r["Follow-ups / 1:1 Notes"] || "").trim(),
+        };
+      });
+      state.managerNotes = { ...(state.managerNotes || {}), ...parsedNotes };
+    }
 
     state.members = members;
     state.tasks = Array.from(taskMap.values());
@@ -1047,12 +1540,19 @@
       <input type="text" class="roster-project" placeholder="Project (blank = show Role)" value="${escapeHtml(member.project || "")}" />
       <button type="button" class="btn btn-ghost btn-sm btn-del-member" title="Remove member">&times;</button>
     `;
-    row.querySelector(".btn-del-member").addEventListener("click", () => {
+    row.querySelector(".btn-del-member").addEventListener("click", async () => {
       const dataRows = editor.querySelectorAll(".roster-row:not(.roster-header)");
       if (dataRows.length <= 1) {
         showToast("Team must have at least 1 member.");
         return;
       }
+      const memberName = row.querySelector(".roster-name").value.trim() || "this member";
+      const ok = await showConfirm({
+        title: "Remove Team Member",
+        message: `Are you sure you want to remove "${memberName}" from the team roster?`,
+        confirmText: "Remove Member",
+      });
+      if (!ok) return;
       row.remove();
       editor.querySelectorAll(".roster-row:not(.roster-header)").forEach((r, idx) => {
         r.querySelector(".roster-index").textContent = idx + 1;
@@ -1092,18 +1592,40 @@
   }
 
   function renderCurrentView() {
+    renderSidebar();
     const activeTab = document.querySelector(".tab-btn.active");
     const view = activeTab ? activeTab.dataset.view : "entry";
     if (view === "entry") renderEntryView();
     if (view === "standup") renderStandupView();
     if (view === "board") renderBoardView();
+    if (view === "manager") renderManagerView();
   }
 
   // ---- INIT & EVENT LISTENERS ----
   function init() {
+    initTheme();
     populateMemberAndPodDropdowns();
     resetTaskForm();
     setupKanbanDragAndDrop();
+
+    // Theme toggle
+    const btnTheme = document.getElementById("btnThemeToggle");
+    if (btnTheme) {
+      btnTheme.addEventListener("click", () => {
+        const current = document.documentElement.getAttribute("data-theme") || "light";
+        applyTheme(current === "dark" ? "light" : "dark");
+      });
+    }
+
+    // Sidebar controls
+    const btnMobileSidebar = document.getElementById("btnMobileSidebar");
+    const btnCloseSidebar = document.getElementById("btnCloseSidebar");
+    const sidebarBackdrop = document.getElementById("sidebarBackdrop");
+    const sidebarSearch = document.getElementById("sidebarMemberSearch");
+    if (btnMobileSidebar) btnMobileSidebar.addEventListener("click", openMobileSidebar);
+    if (btnCloseSidebar) btnCloseSidebar.addEventListener("click", closeMobileSidebar);
+    if (sidebarBackdrop) sidebarBackdrop.addEventListener("click", closeMobileSidebar);
+    if (sidebarSearch) sidebarSearch.addEventListener("input", renderSidebar);
 
     // Tabs
     document.querySelectorAll(".tab-btn").forEach((btn) => {
@@ -1206,12 +1728,53 @@
     document.getElementById("boardPodFilter").addEventListener("change", renderBoardView);
     document.getElementById("boardSearch").addEventListener("input", renderBoardView);
 
-    // Excel controls
-    document.getElementById("btnExportExcel").addEventListener("click", exportExcelDownload);
-    document.getElementById("btnLinkExcel").addEventListener("click", linkLocalExcelFile);
+    // Manager view events
+    const saveManagerNotes = () => {
+      const note = getTodayManagerNote();
+      note.priorities = document.getElementById("notePriorities").value;
+      note.blockers = document.getElementById("noteBlockers").value;
+      note.followups = document.getElementById("noteFollowups").value;
+      saveState();
+    };
+    document.getElementById("notePriorities").addEventListener("input", saveManagerNotes);
+    document.getElementById("noteBlockers").addEventListener("input", saveManagerNotes);
+    document.getElementById("noteFollowups").addEventListener("input", saveManagerNotes);
+    document.getElementById("btnCopyDailySummary").addEventListener("click", copyDailySummaryToClipboard);
+    document.getElementById("btnManagerExport").addEventListener("click", exportExcelDownload);
+
+    // Excel dropdown & controls
+    const btnExcelMenu = document.getElementById("btnExcelMenu");
+    const excelMenu = document.getElementById("excelDropdownMenu");
+    const closeExcelMenu = () => {
+      if (excelMenu) excelMenu.classList.add("hidden");
+      if (btnExcelMenu) btnExcelMenu.setAttribute("aria-expanded", "false");
+    };
+
+    if (btnExcelMenu && excelMenu) {
+      btnExcelMenu.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const isHidden = excelMenu.classList.contains("hidden");
+        excelMenu.classList.toggle("hidden", !isHidden);
+        btnExcelMenu.setAttribute("aria-expanded", String(isHidden));
+      });
+      document.addEventListener("click", (e) => {
+        const dd = document.getElementById("excelDropdown");
+        if (dd && !dd.contains(e.target)) closeExcelMenu();
+      });
+    }
+
+    document.getElementById("btnExportExcel").addEventListener("click", () => {
+      closeExcelMenu();
+      exportExcelDownload();
+    });
+    document.getElementById("btnLinkExcel").addEventListener("click", () => {
+      closeExcelMenu();
+      linkLocalExcelFile();
+    });
     document.getElementById("btnSaveLinked").addEventListener("click", saveToLinkedExcel);
 
     document.getElementById("inputImportExcel").addEventListener("change", async (e) => {
+      closeExcelMenu();
       const file = e.target.files[0];
       if (!file || !ensureXlsxLoaded()) return;
       try {
@@ -1248,13 +1811,29 @@
       showToast("Sample tasks loaded.");
     });
 
-    document.getElementById("btnClearData").addEventListener("click", () => {
-      if (!confirm("Clear all tasks and sub-tasks? Your 14-member roster will be kept.")) return;
+    document.getElementById("btnClearData").addEventListener("click", async () => {
+      const ok = await showConfirm({
+        title: "Clear All Tasks",
+        message: "Are you sure you want to delete all tasks and sub-tasks? Your team roster will be kept.",
+        confirmText: "Clear All Tasks",
+      });
+      if (!ok) return;
       state.tasks = [];
       saveState();
       document.getElementById("teamModal").classList.add("hidden");
       renderCurrentView();
       showToast("All tasks cleared.");
+    });
+
+    // Confirm modal listeners
+    document.getElementById("btnConfirmOk").addEventListener("click", () => closeConfirm(true));
+    document.getElementById("btnConfirmCancel").addEventListener("click", () => closeConfirm(false));
+    document.getElementById("btnCloseConfirmModal").addEventListener("click", () => closeConfirm(false));
+    document.querySelector("#confirmModal .modal-backdrop").addEventListener("click", () => closeConfirm(false));
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && !document.getElementById("confirmModal").classList.contains("hidden")) {
+        closeConfirm(false);
+      }
     });
 
     renderEntryView();
