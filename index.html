@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Team Daily Progress Tracker</title>
+  <link rel="stylesheet" href="styles.css" />
+  <!-- SheetJS for reading/writing real .xlsx Excel files in the browser -->
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-logo">TP</div>
+      <div>
+        <h1>Team Daily Progress</h1>
+        <p class="subtitle">14-Member In-Office Engineering Tracker</p>
+      </div>
+    </div>
+
+    <nav class="tabs" role="tablist">
+      <button class="tab-btn active" data-view="entry" role="tab">Daily Update</button>
+      <button class="tab-btn" data-view="standup" role="tab">Daily Stand-up (14)</button>
+      <button class="tab-btn" data-view="board" role="tab">Task Board</button>
+    </nav>
+
+    <div class="excel-actions">
+      <span id="excelStatusBadge" class="sync-badge" title="Local browser auto-save is active">Auto-saved locally</span>
+      <button id="btnLinkExcel" class="btn btn-secondary" title="Open or create a local .xlsx file for direct save">Link .xlsx</button>
+      <button id="btnSaveLinked" class="btn btn-success hidden" title="Save changes directly to the linked .xlsx file">Save .xlsx</button>
+      <button id="btnExportExcel" class="btn btn-primary" title="Download Excel workbook">Export .xlsx</button>
+      <label class="btn btn-secondary file-label" title="Load data from an Excel (.xlsx) file">
+        Import .xlsx
+        <input type="file" id="inputImportExcel" accept=".xlsx,.xls" hidden />
+      </label>
+      <button id="btnTeamSettings" class="btn btn-ghost" title="Edit 14 team members & pods">Team (14)</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- ==================== VIEW 1: DAILY ENTRY ==================== -->
+    <section id="view-entry" class="view active">
+      <div class="entry-header-card card">
+        <div class="form-row">
+          <div class="field field-grow">
+            <label for="entryMemberSelect">Team Member Name</label>
+            <select id="entryMemberSelect"></select>
+          </div>
+          <div class="field">
+            <label for="entryDateInput">Date (Always Today)</label>
+            <input type="date" id="entryDateInput" readonly />
+          </div>
+          <div class="field field-end">
+            <span id="memberPodBadge" class="pod-pill">Pod A</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <h2>Add Task &amp; Sub-tasks</h2>
+          <span class="hint">One task can have multiple sub-tasks</span>
+        </div>
+
+        <form id="taskForm">
+          <div class="field">
+            <label for="taskNameInput">
+              Task Name
+              <span id="taskMatchHint" class="task-match-hint"></span>
+            </label>
+            <div class="combobox" id="taskCombobox">
+              <input
+                type="text"
+                id="taskNameInput"
+                placeholder="Select an existing task or type a new task name..."
+                autocomplete="off"
+                required
+              />
+              <button type="button" id="btnToggleTaskDropdown" class="combobox-toggle" title="Show existing tasks" aria-label="Show existing tasks">&#9662;</button>
+              <div id="taskDropdownMenu" class="combobox-menu hidden" role="listbox"></div>
+            </div>
+          </div>
+
+          <div class="subtasks-section">
+            <div class="subtasks-header">
+              <h3>Sub-tasks</h3>
+              <button type="button" id="btnAddSubtaskRow" class="btn btn-secondary btn-sm">+ Add Sub-task</button>
+            </div>
+            <div id="subtaskRowsContainer" class="subtask-rows"></div>
+          </div>
+
+          <div class="form-actions">
+            <button type="submit" class="btn btn-primary">Save Task &amp; Sub-tasks</button>
+            <button type="button" id="btnResetForm" class="btn btn-ghost">Clear Form</button>
+          </div>
+        </form>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <h2 id="memberTasksHeading">Tasks for Selected Member</h2>
+          <div class="inline-controls">
+            <select id="entryStatusFilter" class="select-sm">
+              <option value="ALL">All Statuses</option>
+              <option value="To Do">To Do</option>
+              <option value="In Progress">In Progress</option>
+              <option value="In Review">In Review</option>
+              <option value="Done">Done</option>
+            </select>
+          </div>
+        </div>
+        <div id="memberTasksList" class="tasks-list"></div>
+      </div>
+    </section>
+
+    <!-- ==================== VIEW 2: DAILY STAND-UP (14) ==================== -->
+    <section id="view-standup" class="view">
+      <div class="kpi-grid" id="standupKpis"></div>
+
+      <div class="filter-bar card">
+        <div class="filter-group">
+          <label for="standupPodFilter">Pod</label>
+          <select id="standupPodFilter">
+            <option value="ALL">All Pods</option>
+          </select>
+        </div>
+        <div class="filter-group">
+          <label for="standupUpdatedFilter">Today's Update</label>
+          <select id="standupUpdatedFilter">
+            <option value="ALL">All 14 Members</option>
+            <option value="UPDATED">Updated Today</option>
+            <option value="PENDING">Pending Update</option>
+          </select>
+        </div>
+        <div class="filter-group filter-grow">
+          <label for="standupSearch">Search</label>
+          <input type="text" id="standupSearch" placeholder="Search member, task, sub-task, or remarks..." />
+        </div>
+        <div class="filter-group">
+          <label>&nbsp;</label>
+          <span id="standupTodayLabel" class="today-chip"></span>
+        </div>
+      </div>
+
+      <div id="standupGrid" class="standup-grid"></div>
+    </section>
+
+    <!-- ==================== VIEW 3: SIMPLE TASK BOARD ==================== -->
+    <section id="view-board" class="view">
+      <div class="filter-bar card">
+        <div class="filter-group">
+          <label for="boardMemberFilter">Member</label>
+          <select id="boardMemberFilter">
+            <option value="ALL">All Members</option>
+          </select>
+        </div>
+        <div class="filter-group">
+          <label for="boardPodFilter">Pod</label>
+          <select id="boardPodFilter">
+            <option value="ALL">All Pods</option>
+          </select>
+        </div>
+        <div class="filter-group filter-grow">
+          <label for="boardSearch">Search</label>
+          <input type="text" id="boardSearch" placeholder="Filter by task, sub-task, or remarks..." />
+        </div>
+      </div>
+
+      <div class="kanban-board" id="kanbanBoard">
+        <div class="kanban-col" data-status="To Do">
+          <div class="kanban-col-header col-todo">
+            <span>To Do</span>
+            <span class="col-count" id="count-todo">0</span>
+          </div>
+          <div class="kanban-cards" data-dropzone="To Do"></div>
+        </div>
+
+        <div class="kanban-col" data-status="In Progress">
+          <div class="kanban-col-header col-progress">
+            <span>In Progress</span>
+            <span class="col-count" id="count-progress">0</span>
+          </div>
+          <div class="kanban-cards" data-dropzone="In Progress"></div>
+        </div>
+
+        <div class="kanban-col" data-status="In Review">
+          <div class="kanban-col-header col-review">
+            <span>In Review</span>
+            <span class="col-count" id="count-review">0</span>
+          </div>
+          <div class="kanban-cards" data-dropzone="In Review"></div>
+        </div>
+
+        <div class="kanban-col" data-status="Done">
+          <div class="kanban-col-header col-done">
+            <span>Done</span>
+            <span class="col-count" id="count-done">0</span>
+          </div>
+          <div class="kanban-cards" data-dropzone="Done"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- ==================== MODAL: MANAGE TEAM (14 MEMBERS) ==================== -->
+  <div id="teamModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="teamModalTitle">
+    <div class="modal-backdrop"></div>
+    <div class="modal-content card">
+      <div class="modal-header">
+        <h2 id="teamModalTitle">Manage Team Roster (14 Members)</h2>
+        <button id="btnCloseTeamModal" class="btn btn-ghost btn-sm">&times;</button>
+      </div>
+      <p class="hint">Rename your 14 team members and assign their pods. Changes save automatically and are included in Excel exports.</p>
+
+      <div id="teamRosterEditor" class="roster-editor"></div>
+
+      <div class="modal-footer">
+        <div class="footer-left">
+          <button type="button" id="btnAddMember" class="btn btn-secondary btn-sm">+ Add Member</button>
+          <button type="button" id="btnLoadSample" class="btn btn-ghost btn-sm">Load Sample Data</button>
+          <button type="button" id="btnClearData" class="btn btn-danger-outline btn-sm">Clear Tasks</button>
+        </div>
+        <div class="footer-right">
+          <button type="button" id="btnSaveTeam" class="btn btn-primary">Save Roster</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast notification -->
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>

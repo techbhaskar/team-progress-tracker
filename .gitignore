@@ -1,0 +1,5 @@
+# Keep local team Excel files out of git commits by default (optional)
+*.xlsx
+*.xls
+.DS_Store
+Thumbs.db
