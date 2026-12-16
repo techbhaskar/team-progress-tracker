@@ -5,14 +5,14 @@ A lightweight, zero-build web application for tracking daily team progress, runn
 ## Features
 
 1. **Daily Update (Member Entry)**
-   - Select team member name (14 members pre-configured across 3 pods; editable via **Team (14)**).
+   - Select team member name.
    - **Date is automatically locked to Today's Date**.
    - Add a **Task** with **multiple Sub-tasks** (`+ Add Sub-task`).
    - Each Sub-task tracks: **Sub-task Name**, **Start Date**, **End Date**, **Status** (`To Do`, `In Progress`, `In Review`, `Done`), and **Remarks**.
    - Inline editing for existing tasks and sub-tasks.
 
-2. **Daily Stand-up (14-Member Group)**
-   - Live KPIs: Updated Today (`X / 14`), In Progress, In Review, Done, Overdue.
+2. **Daily Stand-up**
+   - Live KPIs: Updated Today, In Progress, In Review, Done, Overdue.
    - Filter by Pod, Updated vs. Pending, or Search.
    - Highlights overdue sub-tasks and remarks for quick 15-minute stand-ups.
 
