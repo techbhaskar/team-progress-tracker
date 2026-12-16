@@ -14,13 +14,13 @@
       <div class="brand-logo">TP</div>
       <div>
         <h1>Team Daily Progress</h1>
-        <p class="subtitle">14-Member In-Office Engineering Tracker</p>
+        <p class="subtitle">Engineering Team Daily Tracker</p>
       </div>
     </div>
 
     <nav class="tabs" role="tablist">
       <button class="tab-btn active" data-view="entry" role="tab">Daily Update</button>
-      <button class="tab-btn" data-view="standup" role="tab">Daily Stand-up (14)</button>
+      <button class="tab-btn" id="tabStandupBtn" data-view="standup" role="tab">Daily Stand-up (13)</button>
       <button class="tab-btn" data-view="board" role="tab">Task Board</button>
     </nav>
 
@@ -33,7 +33,7 @@
         Import .xlsx
         <input type="file" id="inputImportExcel" accept=".xlsx,.xls" hidden />
       </label>
-      <button id="btnTeamSettings" class="btn btn-ghost" title="Edit 14 team members & pods">Team (14)</button>
+      <button id="btnTeamSettings" class="btn btn-ghost" title="Edit team members, roles & projects">Team (13)</button>
     </div>
   </header>
 
@@ -119,15 +119,15 @@
 
       <div class="filter-bar card">
         <div class="filter-group">
-          <label for="standupPodFilter">Pod</label>
+          <label for="standupPodFilter">Project / Role</label>
           <select id="standupPodFilter">
-            <option value="ALL">All Pods</option>
+            <option value="ALL">All Projects / Roles</option>
           </select>
         </div>
         <div class="filter-group">
           <label for="standupUpdatedFilter">Today's Update</label>
           <select id="standupUpdatedFilter">
-            <option value="ALL">All 14 Members</option>
+            <option value="ALL">All Members</option>
             <option value="UPDATED">Updated Today</option>
             <option value="PENDING">Pending Update</option>
           </select>
@@ -155,9 +155,9 @@
           </select>
         </div>
         <div class="filter-group">
-          <label for="boardPodFilter">Pod</label>
+          <label for="boardPodFilter">Project / Role</label>
           <select id="boardPodFilter">
-            <option value="ALL">All Pods</option>
+            <option value="ALL">All Projects / Roles</option>
           </select>
         </div>
         <div class="filter-group filter-grow">
@@ -202,15 +202,15 @@
     </section>
   </main>
 
-  <!-- ==================== MODAL: MANAGE TEAM (14 MEMBERS) ==================== -->
+  <!-- ==================== MODAL: MANAGE TEAM ==================== -->
   <div id="teamModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="teamModalTitle">
     <div class="modal-backdrop"></div>
     <div class="modal-content card">
       <div class="modal-header">
-        <h2 id="teamModalTitle">Manage Team Roster (14 Members)</h2>
+        <h2 id="teamModalTitle">Manage Team Roster</h2>
         <button id="btnCloseTeamModal" class="btn btn-ghost btn-sm">&times;</button>
       </div>
-      <p class="hint">Rename your 14 team members and assign their pods. Changes save automatically and are included in Excel exports.</p>
+      <p class="hint">Edit team members, location, role, and project. If Project is blank, Role is displayed automatically.</p>
 
       <div id="teamRosterEditor" class="roster-editor"></div>
 

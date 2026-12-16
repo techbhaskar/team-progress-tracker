@@ -1,5 +1,5 @@
 (() => {
-  const STORAGE_KEY = "team_progress_tracker_v1";
+  const STORAGE_KEY = "team_progress_tracker_v3";
   const STATUSES = ["To Do", "In Progress", "In Review", "Done"];
 
   // ---- Date Helpers (always local timezone) ----
@@ -44,23 +44,32 @@
     return subtask.endDate < getTodayISO();
   }
 
-  // ---- Default 14-Member Roster ----
+  // ---- Display Project if present, otherwise Role ----
+  function getMemberProjectOrRole(member) {
+    if (!member) return "Unassigned";
+    const proj = String(member.project || "").trim();
+    if (proj) return proj;
+    const role = String(member.role || "").trim();
+    if (role) return role;
+    return String(member.pod || "Unassigned").trim() || "Unassigned";
+  }
+
+  // ---- Default 13-Member Roster ----
   function defaultMembers() {
     return [
-      { id: "m1", name: "Aarav Sharma", pod: "Pod A - Core" },
-      { id: "m2", name: "Priya Nair", pod: "Pod A - Core" },
-      { id: "m3", name: "Rohan Verma", pod: "Pod A - Core" },
-      { id: "m4", name: "Sneha Kulkarni", pod: "Pod A - Core" },
-      { id: "m5", name: "Vikram Patel", pod: "Pod A - Core" },
-      { id: "m6", name: "Ananya Iyer", pod: "Pod B - Platform" },
-      { id: "m7", name: "Karthik Reddy", pod: "Pod B - Platform" },
-      { id: "m8", name: "Meera Joshi", pod: "Pod B - Platform" },
-      { id: "m9", name: "Devendra Singh", pod: "Pod B - Platform" },
-      { id: "m10", name: "Neha Gupta", pod: "Pod B - Platform" },
-      { id: "m11", name: "Siddharth Rao", pod: "Pod C - Experience" },
-      { id: "m12", name: "Divya Menon", pod: "Pod C - Experience" },
-      { id: "m13", name: "Arjun Das", pod: "Pod C - Experience" },
-      { id: "m14", name: "Kavya Desai", pod: "Pod C - Experience" },
+      { id: "m4", name: "Shiva Prasad", location: "Offshore", role: "Full stack Engineer", project: "FleetNet" },
+      { id: "m5", name: "Anil Kumar Bhima", location: "Offshore", role: "Full stack Engineer", project: "FleetNet" },
+      { id: "m6", name: "Eaknadh Annamraju", location: "Offshore", role: "Full stack Engineer", project: "PCMS" },
+      { id: "m7", name: "Eswar Malisetty", location: "Offshore", role: "Full stack Engineer", project: "PCMS" },
+      { id: "m8", name: "Mamatha Kothakota", location: "Offshore", role: "Full stack Engineer", project: "Onsite Pricing" },
+      { id: "m9", name: "SaiChandu Aleti", location: "Offshore", role: "Full stack Engineer", project: "Onsite Pricing" },
+      { id: "m10", name: "Sidhartha Allala", location: "Offshore", role: "Full stack Engineer", project: "FleetNet" },
+      { id: "m11", name: "Nitin Dey", location: "Offshore", role: "Full stack Engineer", project: "Consumer eRental" },
+      { id: "m12", name: "Shivasai Kandula", location: "Offshore", role: "Full stack Engineer", project: "Onsite Pricing" },
+      { id: "m13", name: "Praneeth Maramreddy", location: "Offshore", role: "Full stack Engineer", project: "FleetNet" },
+      { id: "m14", name: "Rishith Appala", location: "Offshore", role: "Full stack Engineer", project: "FleetNet" },
+      { id: "m15", name: "Surya Saketh", location: "Offshore", role: "Full stack Engineer", project: "Intern" },
+      { id: "m16", name: "Varsha Nimmakayala", location: "Offshore", role: "Full stack Engineer", project: "Internal Project" },
     ];
   }
 
@@ -165,11 +174,11 @@
   }
 
   function getMemberById(id) {
-    return state.members.find((m) => m.id === id) || { id, name: "Unknown", pod: "Unassigned" };
+    return state.members.find((m) => m.id === id) || { id, name: "Unknown", location: "", role: "", project: "" };
   }
 
-  function getUniquePods() {
-    return [...new Set(state.members.map((m) => m.pod).filter(Boolean))].sort();
+  function getUniqueGroups() {
+    return [...new Set(state.members.map((m) => getMemberProjectOrRole(m)).filter(Boolean))].sort();
   }
 
   // ---- Navigation ----
@@ -198,7 +207,7 @@
     const prevBoardPod = boardPodSelect.value;
 
     entrySelect.innerHTML = state.members
-      .map((m) => `<option value="${escapeHtml(m.id)}">${escapeHtml(m.name)} (${escapeHtml(m.pod)})</option>`)
+      .map((m) => `<option value="${escapeHtml(m.id)}">${escapeHtml(m.name)} (${escapeHtml(getMemberProjectOrRole(m))})</option>`)
       .join("");
     if (prevEntry && state.members.some((m) => m.id === prevEntry)) {
       entrySelect.value = prevEntry;
@@ -206,19 +215,21 @@
 
     boardMemberSelect.innerHTML =
       `<option value="ALL">All Members (${state.members.length})</option>` +
-      state.members.map((m) => `<option value="${escapeHtml(m.id)}">${escapeHtml(m.name)}</option>`).join("");
+      state.members.map((m) => `<option value="${escapeHtml(m.id)}">${escapeHtml(m.name)} (${escapeHtml(getMemberProjectOrRole(m))})</option>`).join("");
     if (prevBoardMember) boardMemberSelect.value = prevBoardMember;
 
-    const pods = getUniquePods();
-    const podOpts =
-      `<option value="ALL">All Pods</option>` +
-      pods.map((p) => `<option value="${escapeHtml(p)}">${escapeHtml(p)}</option>`).join("");
-    standupPodSelect.innerHTML = podOpts;
-    boardPodSelect.innerHTML = podOpts;
+    const groups = getUniqueGroups();
+    const groupOpts =
+      `<option value="ALL">All Projects / Roles</option>` +
+      groups.map((g) => `<option value="${escapeHtml(g)}">${escapeHtml(g)}</option>`).join("");
+    standupPodSelect.innerHTML = groupOpts;
+    boardPodSelect.innerHTML = groupOpts;
     if (prevStandupPod) standupPodSelect.value = prevStandupPod;
     if (prevBoardPod) boardPodSelect.value = prevBoardPod;
 
     document.getElementById("btnTeamSettings").textContent = `Team (${state.members.length})`;
+    const standupTab = document.getElementById("tabStandupBtn");
+    if (standupTab) standupTab.textContent = `Daily Stand-up (${state.members.length})`;
   }
 
   // ---- VIEW 1: DAILY ENTRY ----
@@ -365,7 +376,7 @@
 
     const memberId = document.getElementById("entryMemberSelect").value;
     const member = getMemberById(memberId);
-    document.getElementById("memberPodBadge").textContent = member.pod || "Unassigned";
+    document.getElementById("memberPodBadge").textContent = getMemberProjectOrRole(member);
     document.getElementById("memberTasksHeading").textContent = `Tasks for ${member.name}`;
 
     updateTaskMatchHint();
@@ -563,7 +574,8 @@
     grid.innerHTML = "";
 
     const filteredMembers = state.members.filter((m) => {
-      if (podFilter !== "ALL" && m.pod !== podFilter) return false;
+      const label = getMemberProjectOrRole(m);
+      if (podFilter !== "ALL" && label !== podFilter) return false;
       const hasUpdated = updatedMembersSet.has(m.id);
       if (updFilter === "UPDATED" && !hasUpdated) return false;
       if (updFilter === "PENDING" && hasUpdated) return false;
@@ -572,7 +584,10 @@
         const mTasks = state.tasks.filter((t) => t.memberId === m.id);
         const haystack = [
           m.name,
-          m.pod,
+          m.location || "",
+          m.role || "",
+          m.project || "",
+          label,
           ...mTasks.flatMap((t) => [t.taskName, ...t.subtasks.flatMap((s) => [s.name, s.remarks, s.status])]),
         ].join(" ").toLowerCase();
         if (!haystack.includes(search)) return false;
@@ -621,7 +636,7 @@
         <div class="member-card-header">
           <div>
             <div class="member-name">${escapeHtml(member.name)}</div>
-            <span class="pod-pill" style="margin-top:3px;">${escapeHtml(member.pod)}</span>
+            <span class="pod-pill" style="margin-top:3px;">${escapeHtml(getMemberProjectOrRole(member))}</span>
           </div>
           <div style="display:flex; align-items:center; gap:6px;">
             <span class="update-badge ${hasUpdated ? "yes" : "no"}">${hasUpdated ? "Updated Today" : "Pending"}</span>
@@ -655,12 +670,13 @@
 
     state.tasks.forEach((task) => {
       const member = getMemberById(task.memberId);
+      const label = getMemberProjectOrRole(member);
       if (memberFilter !== "ALL" && task.memberId !== memberFilter) return;
-      if (podFilter !== "ALL" && member.pod !== podFilter) return;
+      if (podFilter !== "ALL" && label !== podFilter) return;
 
       task.subtasks.forEach((sub) => {
         if (search) {
-          const text = `${task.taskName} ${sub.name} ${sub.remarks || ""} ${member.name} ${member.pod}`.toLowerCase();
+          const text = `${task.taskName} ${sub.name} ${sub.remarks || ""} ${member.name} ${label} ${member.role || ""}`.toLowerCase();
           if (!text.includes(search)) return;
         }
         const status = STATUSES.includes(sub.status) ? sub.status : "To Do";
@@ -698,7 +714,7 @@
           </div>
           ${sub.remarks ? `<div class="standup-remarks">${escapeHtml(sub.remarks)}</div>` : ""}
           <div class="kanban-card-footer">
-            <span class="pod-pill">${escapeHtml(member.pod)}</span>
+            <span class="pod-pill">${escapeHtml(getMemberProjectOrRole(member))}</span>
             <select class="select-sm board-status-select" title="Move status">
               ${STATUSES.map((s) => `<option value="${s}" ${sub.status === s ? "selected" : ""}>${s}</option>`).join("")}
             </select>
@@ -777,7 +793,10 @@
           "Entry Date": task.entryDate,
           "Member ID": member.id,
           "Member Name": member.name,
-          "Pod": member.pod,
+          "Location": member.location || "",
+          "Role": member.role || "",
+          "Project": member.project || "",
+          "Project / Role": getMemberProjectOrRole(member),
           "Task Name": task.taskName,
           "Sub-task Name": sub.name,
           "Start Date": sub.startDate,
@@ -795,7 +814,10 @@
         "Entry Date": today,
         "Member ID": "",
         "Member Name": "",
-        "Pod": "",
+        "Location": "",
+        "Role": "",
+        "Project": "",
+        "Project / Role": "",
         "Task Name": "",
         "Sub-task Name": "",
         "Start Date": "",
@@ -807,7 +829,7 @@
       }]
     );
     wsProgress["!cols"] = [
-      { wch: 12 }, { wch: 10 }, { wch: 20 }, { wch: 18 },
+      { wch: 12 }, { wch: 10 }, { wch: 22 }, { wch: 11 }, { wch: 20 }, { wch: 18 }, { wch: 20 },
       { wch: 28 }, { wch: 30 }, { wch: 12 }, { wch: 12 },
       { wch: 14 }, { wch: 32 }, { wch: 18 }, { wch: 18 },
     ];
@@ -817,10 +839,12 @@
     const rosterRows = state.members.map((m) => ({
       "Member ID": m.id,
       "Member Name": m.name,
-      "Pod": m.pod,
+      "Location": m.location || "",
+      "Role": m.role || "",
+      "Project": m.project || "",
     }));
     const wsRoster = XLSX.utils.json_to_sheet(rosterRows);
-    wsRoster["!cols"] = [{ wch: 12 }, { wch: 24 }, { wch: 22 }];
+    wsRoster["!cols"] = [{ wch: 12 }, { wch: 24 }, { wch: 12 }, { wch: 22 }, { wch: 20 }];
     XLSX.utils.book_append_sheet(wb, wsRoster, "Team_Roster");
 
     // Sheet 3: Daily_Summary
@@ -830,7 +854,8 @@
       const allSubs = mTasks.flatMap((t) => t.subtasks);
       return {
         "Member Name": m.name,
-        "Pod": m.pod,
+        "Location": m.location || "",
+        "Project / Role": getMemberProjectOrRole(m),
         "Updated Today": updatedToday,
         "To Do": allSubs.filter((s) => s.status === "To Do").length,
         "In Progress": allSubs.filter((s) => s.status === "In Progress").length,
@@ -841,7 +866,7 @@
     });
     const wsSummary = XLSX.utils.json_to_sheet(summaryRows);
     wsSummary["!cols"] = [
-      { wch: 22 }, { wch: 20 }, { wch: 14 },
+      { wch: 22 }, { wch: 11 }, { wch: 20 }, { wch: 14 },
       { wch: 9 }, { wch: 12 }, { wch: 11 }, { wch: 9 }, { wch: 10 },
     ];
     XLSX.utils.book_append_sheet(wb, wsSummary, "Daily_Summary");
@@ -855,11 +880,13 @@
     if (wb.SheetNames.includes("Team_Roster")) {
       const rosterJson = XLSX.utils.sheet_to_json(wb.Sheets["Team_Roster"], { defval: "" });
       const parsedMembers = rosterJson
-        .filter((r) => String(r["Member Name"] || "").trim())
+        .filter((r) => String(r["Member Name"] || r["Name"] || "").trim())
         .map((r, idx) => ({
           id: String(r["Member ID"] || `m${idx + 1}`).trim(),
-          name: String(r["Member Name"]).trim(),
-          pod: String(r["Pod"] || "Pod A - Core").trim(),
+          name: String(r["Member Name"] || r["Name"]).trim(),
+          location: String(r["Location"] || "Offshore").trim(),
+          role: String(r["Role"] || "").trim(),
+          project: String(r["Project"] || r["Pod"] || "").trim(),
         }));
       if (parsedMembers.length > 0) {
         members = parsedMembers;
@@ -884,7 +911,9 @@
         memberObj = {
           id: memberId || uid("m"),
           name: memberName,
-          pod: String(row["Pod"] || "Pod A - Core").trim(),
+          location: String(row["Location"] || "Offshore").trim(),
+          role: String(row["Role"] || "").trim(),
+          project: String(row["Project"] || row["Pod"] || "").trim(),
         };
         members.push(memberObj);
       }
@@ -991,7 +1020,16 @@
   // ---- TEAM ROSTER MODAL ----
   function openTeamModal() {
     const editor = document.getElementById("teamRosterEditor");
-    editor.innerHTML = "";
+    editor.innerHTML = `
+      <div class="roster-row roster-header">
+        <span>#</span>
+        <span>Name</span>
+        <span>Location</span>
+        <span>Role</span>
+        <span>Project (optional)</span>
+        <span></span>
+      </div>
+    `;
     state.members.forEach((m, i) => appendRosterRow(m, i + 1));
     document.getElementById("teamModal").classList.remove("hidden");
   }
@@ -1004,16 +1042,19 @@
     row.innerHTML = `
       <span class="roster-index">${index}</span>
       <input type="text" class="roster-name" placeholder="Member Name" value="${escapeHtml(member.name)}" />
-      <input type="text" class="roster-pod" placeholder="Pod Name" value="${escapeHtml(member.pod)}" />
+      <input type="text" class="roster-location" placeholder="Location" value="${escapeHtml(member.location || "Offshore")}" />
+      <input type="text" class="roster-role" placeholder="Role" value="${escapeHtml(member.role || "")}" />
+      <input type="text" class="roster-project" placeholder="Project (blank = show Role)" value="${escapeHtml(member.project || "")}" />
       <button type="button" class="btn btn-ghost btn-sm btn-del-member" title="Remove member">&times;</button>
     `;
     row.querySelector(".btn-del-member").addEventListener("click", () => {
-      if (editor.children.length <= 1) {
+      const dataRows = editor.querySelectorAll(".roster-row:not(.roster-header)");
+      if (dataRows.length <= 1) {
         showToast("Team must have at least 1 member.");
         return;
       }
       row.remove();
-      [...editor.children].forEach((r, idx) => {
+      editor.querySelectorAll(".roster-row:not(.roster-header)").forEach((r, idx) => {
         r.querySelector(".roster-index").textContent = idx + 1;
       });
     });
@@ -1021,16 +1062,20 @@
   }
 
   function saveTeamModal() {
-    const rows = [...document.querySelectorAll("#teamRosterEditor .roster-row")];
+    const rows = [...document.querySelectorAll("#teamRosterEditor .roster-row:not(.roster-header)")];
     const updated = [];
     rows.forEach((r, idx) => {
       const name = r.querySelector(".roster-name").value.trim();
-      const pod = r.querySelector(".roster-pod").value.trim() || "Pod A - Core";
+      const location = r.querySelector(".roster-location").value.trim() || "Offshore";
+      const role = r.querySelector(".roster-role").value.trim();
+      const project = r.querySelector(".roster-project").value.trim();
       if (name) {
         updated.push({
           id: r.dataset.memberId || uid(`m${idx + 1}`),
           name,
-          pod,
+          location,
+          role,
+          project,
         });
       }
     });
@@ -1190,8 +1235,8 @@
       document.getElementById("teamModal").classList.add("hidden");
     });
     document.getElementById("btnAddMember").addEventListener("click", () => {
-      const count = document.querySelectorAll("#teamRosterEditor .roster-row").length + 1;
-      appendRosterRow({ id: uid("m"), name: `Member ${count}`, pod: "Pod A - Core" }, count);
+      const count = document.querySelectorAll("#teamRosterEditor .roster-row:not(.roster-header)").length + 1;
+      appendRosterRow({ id: uid("m"), name: `Member ${count}`, location: "Offshore", role: "Full stack Engineer", project: "" }, count);
     });
     document.getElementById("btnSaveTeam").addEventListener("click", saveTeamModal);
 
