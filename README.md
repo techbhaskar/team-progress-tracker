@@ -1,4 +1,4 @@
-# Team Daily Progress Tracker (14-Member In-Office Team)
+# Team Daily Progress Tracker
 
 A lightweight, zero-build web application for tracking daily team progress, running a 14-member stand-up, managing a Kanban task board, and storing data in an Excel (`.xlsx`) workbook.
 
