@@ -352,6 +352,52 @@
           </div>
         </div>
 
+        <!-- Day-by-Day Submission Tracker (Who Submitted / Not) -->
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2>Daily Submission Tracker</h2>
+              <p class="hint">Check who submitted and who didn't on any day</p>
+            </div>
+            <div class="date-nav-controls">
+              <button type="button" id="btnPrevDay" class="btn btn-secondary btn-sm" title="Previous day">&lsaquo; Prev</button>
+              <input type="date" id="managerHistoryDate" class="select-sm" aria-label="Select submission date" />
+              <button type="button" id="btnTodayDay" class="btn btn-secondary btn-sm">Today</button>
+              <button type="button" id="btnNextDay" class="btn btn-secondary btn-sm" title="Next day">Next &rsaquo;</button>
+              <select id="managerSubmissionFilter" class="select-sm" aria-label="Filter submission status">
+                <option value="ALL">All Members</option>
+                <option value="SUBMITTED">Submitted</option>
+                <option value="NOT_SUBMITTED">Not Submitted</option>
+              </select>
+            </div>
+          </div>
+
+          <div id="managerDaySummaryBar" class="day-summary-bar"></div>
+
+          <div class="submission-split">
+            <div class="submission-table-wrap">
+              <table class="submission-table">
+                <thead>
+                  <tr>
+                    <th>Member</th>
+                    <th>Project / Role</th>
+                    <th>Status</th>
+                    <th style="text-align:right;">Action</th>
+                  </tr>
+                </thead>
+                <tbody id="managerDayTableBody"></tbody>
+              </table>
+            </div>
+
+            <div class="submission-matrix-wrap">
+              <div class="matrix-title">Last 7 Days Overview <span class="hint">(click any date column)</span></div>
+              <div class="matrix-scroll">
+                <table class="matrix-table" id="managerSevenDayMatrix"></table>
+              </div>
+            </div>
+          </div>
+        </div>
+
         <!-- Project Health Grid -->
         <div class="card">
           <div class="card-header">

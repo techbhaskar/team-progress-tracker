@@ -195,6 +195,9 @@
           if (!parsed.managerNotes || typeof parsed.managerNotes !== "object") {
             parsed.managerNotes = {};
           }
+          if (!parsed.submissionHistory || typeof parsed.submissionHistory !== "object") {
+            parsed.submissionHistory = {};
+          }
           return parsed;
         }
       }
@@ -205,6 +208,7 @@
       members: defaultMembers(),
       tasks: [],
       managerNotes: {},
+      submissionHistory: {},
     };
   }
 
@@ -267,6 +271,35 @@
 
   function getUniqueGroups() {
     return [...new Set(state.members.map((m) => getMemberProjectOrRole(m)).filter(Boolean))].sort();
+  }
+
+  function recordSubmission(memberId, dateIso = getTodayISO()) {
+    if (!memberId || !dateIso) return;
+    if (!state.submissionHistory) state.submissionHistory = {};
+    if (!Array.isArray(state.submissionHistory[dateIso])) {
+      state.submissionHistory[dateIso] = [];
+    }
+    if (!state.submissionHistory[dateIso].includes(memberId)) {
+      state.submissionHistory[dateIso].push(memberId);
+    }
+  }
+
+  function getSubmittedMemberIdsForDate(dateIso) {
+    const set = new Set(
+      state.submissionHistory && Array.isArray(state.submissionHistory[dateIso])
+        ? state.submissionHistory[dateIso]
+        : []
+    );
+    state.tasks.forEach((t) => {
+      if (t.entryDate === dateIso) set.add(t.memberId);
+    });
+    return set;
+  }
+
+  function formatShortDate(iso) {
+    const [, m, d] = iso.split("-");
+    const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    return `${Number(d)} ${months[Number(m) - 1] || m}`;
   }
 
   // ---- Left Team Sidebar ----
@@ -674,6 +707,7 @@
           subObj.status = tr.querySelector(".edit-sub-status").value;
           subObj.remarks = tr.querySelector(".edit-sub-remarks").value.trim();
           task.entryDate = getTodayISO();
+          recordSubmission(task.memberId, task.entryDate);
           saveState();
         };
 
@@ -711,6 +745,7 @@
           remarks: "",
         });
         task.entryDate = todayIso;
+        recordSubmission(task.memberId, todayIso);
         saveState();
         renderEntryView();
         showToast("Sub-task added.");
@@ -962,6 +997,7 @@
     if (!sub || sub.status === newStatus) return;
     sub.status = newStatus;
     task.entryDate = getTodayISO();
+    recordSubmission(task.memberId, task.entryDate);
     saveState();
     renderBoardView();
     showToast(`Moved "${sub.name}" to ${newStatus}`);
@@ -1188,6 +1224,120 @@
     document.getElementById("notePriorities").value = note.priorities || "";
     document.getElementById("noteBlockers").value = note.blockers || "";
     document.getElementById("noteFollowups").value = note.followups || "";
+
+    // Render Day-by-Day Submission Tracker
+    const dateInput = document.getElementById("managerHistoryDate");
+    if (dateInput && !dateInput.value) dateInput.value = today;
+    renderManagerDayTracker();
+  }
+
+  function renderManagerDayTracker() {
+    const dateInput = document.getElementById("managerHistoryDate");
+    const filterEl = document.getElementById("managerSubmissionFilter");
+    const summaryBar = document.getElementById("managerDaySummaryBar");
+    const tableBody = document.getElementById("managerDayTableBody");
+    const matrixEl = document.getElementById("managerSevenDayMatrix");
+    if (!dateInput || !tableBody || !matrixEl) return;
+
+    const selectedDate = dateInput.value || getTodayISO();
+    const filterVal = filterEl ? filterEl.value : "ALL";
+    const submittedSet = getSubmittedMemberIdsForDate(selectedDate);
+    const submittedCount = state.members.filter((m) => submittedSet.has(m.id)).length;
+    const notSubmittedCount = state.members.length - submittedCount;
+
+    if (summaryBar) {
+      summaryBar.innerHTML = `
+        <span class="today-chip">Date: ${escapeHtml(selectedDate)}</span>
+        <span class="update-badge yes">Submitted: ${submittedCount} / ${state.members.length}</span>
+        <span class="update-badge no">Not Submitted: ${notSubmittedCount}</span>
+      `;
+    }
+
+    const filteredMembers = state.members.filter((m) => {
+      const didSubmit = submittedSet.has(m.id);
+      if (filterVal === "SUBMITTED" && !didSubmit) return false;
+      if (filterVal === "NOT_SUBMITTED" && didSubmit) return false;
+      return true;
+    });
+
+    if (filteredMembers.length === 0) {
+      tableBody.innerHTML = `<tr><td colspan="4" class="empty-state">No members match this filter for ${escapeHtml(selectedDate)}.</td></tr>`;
+    } else {
+      tableBody.innerHTML = filteredMembers
+        .map((m) => {
+          const didSubmit = submittedSet.has(m.id);
+          return `
+            <tr>
+              <td>
+                <div class="submission-member-cell">
+                  <span class="avatar avatar-sm" style="${getAvatarStyle(m.name)}">${escapeHtml(getInitials(m.name))}</span>
+                  <span>${escapeHtml(m.name)}</span>
+                </div>
+              </td>
+              <td><span class="pod-pill">${escapeHtml(getMemberProjectOrRole(m))}</span></td>
+              <td>
+                <span class="update-badge ${didSubmit ? "yes" : "no"}">
+                  ${didSubmit ? "Submitted" : "Not Submitted"}
+                </span>
+              </td>
+              <td style="text-align:right;">
+                <button type="button" class="btn btn-secondary btn-sm btn-day-jump" data-member-id="${escapeHtml(m.id)}">Open</button>
+              </td>
+            </tr>
+          `;
+        })
+        .join("");
+
+      tableBody.querySelectorAll(".btn-day-jump").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          document.getElementById("entryMemberSelect").value = btn.dataset.memberId;
+          switchView("entry");
+        });
+      });
+    }
+
+    // Build Last 7 Days Matrix ending on selectedDate
+    const days = [];
+    for (let offset = -6; offset <= 0; offset++) {
+      days.push(addDaysISO(selectedDate, offset));
+    }
+    const daySets = days.map((d) => getSubmittedMemberIdsForDate(d));
+
+    const headerCells = days
+      .map(
+        (d) => `
+        <th>
+          <button type="button" class="matrix-date-btn ${d === selectedDate ? "selected" : ""}" data-date="${d}" title="${d}">
+            ${escapeHtml(formatShortDate(d))}
+          </button>
+        </th>
+      `
+      )
+      .join("");
+
+    const bodyRows = state.members
+      .map((m) => {
+        const marks = daySets
+          .map((set, idx) => {
+            const ok = set.has(m.id);
+            return `<td><span class="matrix-mark ${ok ? "yes" : "no"}" title="${escapeHtml(m.name)} on ${days[idx]}: ${ok ? "Submitted" : "Not Submitted"}">${ok ? "✓" : "—"}</span></td>`;
+          })
+          .join("");
+        return `<tr><td>${escapeHtml(m.name)}</td>${marks}</tr>`;
+      })
+      .join("");
+
+    matrixEl.innerHTML = `
+      <thead><tr><th>Member</th>${headerCells}</tr></thead>
+      <tbody>${bodyRows}</tbody>
+    `;
+
+    matrixEl.querySelectorAll(".matrix-date-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        dateInput.value = btn.dataset.date;
+        renderManagerDayTracker();
+      });
+    });
   }
 
   function copyDailySummaryToClipboard() {
@@ -1348,6 +1498,29 @@
     wsNotes["!cols"] = [{ wch: 12 }, { wch: 36 }, { wch: 36 }, { wch: 36 }];
     XLSX.utils.book_append_sheet(wb, wsNotes, "Manager_Notes");
 
+    // Sheet 5: Submission_History (day-by-day who submitted)
+    const allDates = new Set(Object.keys(state.submissionHistory || {}));
+    state.tasks.forEach((t) => { if (t.entryDate) allDates.add(t.entryDate); });
+    const sortedDates = [...allDates].sort((a, b) => b.localeCompare(a));
+    const histRows = [];
+    sortedDates.forEach((dt) => {
+      const subSet = getSubmittedMemberIdsForDate(dt);
+      state.members.forEach((m) => {
+        histRows.push({
+          "Date": dt,
+          "Member ID": m.id,
+          "Member Name": m.name,
+          "Project / Role": getMemberProjectOrRole(m),
+          "Submitted": subSet.has(m.id) ? "Yes" : "No",
+        });
+      });
+    });
+    const wsHist = XLSX.utils.json_to_sheet(
+      histRows.length ? histRows : [{ "Date": today, "Member ID": "", "Member Name": "", "Project / Role": "", "Submitted": "" }]
+    );
+    wsHist["!cols"] = [{ wch: 12 }, { wch: 10 }, { wch: 22 }, { wch: 20 }, { wch: 12 }];
+    XLSX.utils.book_append_sheet(wb, wsHist, "Submission_History");
+
     return wb;
   }
 
@@ -1436,6 +1609,24 @@
         };
       });
       state.managerNotes = { ...(state.managerNotes || {}), ...parsedNotes };
+    }
+
+    // 4. Parse Submission_History if present
+    if (wb.SheetNames.includes("Submission_History")) {
+      const histJson = XLSX.utils.sheet_to_json(wb.Sheets["Submission_History"], { defval: "" });
+      const parsedHist = { ...(state.submissionHistory || {}) };
+      histJson.forEach((r) => {
+        const dt = String(r["Date"] || "").trim();
+        const isYes = String(r["Submitted"] || "").trim().toLowerCase() === "yes";
+        if (!dt || !isYes) return;
+        const mId = String(r["Member ID"] || "").trim();
+        const mName = String(r["Member Name"] || "").trim();
+        const mObj = members.find((m) => m.id === mId) || members.find((m) => m.name.toLowerCase() === mName.toLowerCase());
+        if (!mObj) return;
+        if (!Array.isArray(parsedHist[dt])) parsedHist[dt] = [];
+        if (!parsedHist[dt].includes(mObj.id)) parsedHist[dt].push(mObj.id);
+      });
+      state.submissionHistory = parsedHist;
     }
 
     state.members = members;
@@ -1699,18 +1890,21 @@
       if (existingTask) {
         existingTask.subtasks.push(...subtasks);
         existingTask.entryDate = getTodayISO();
+        recordSubmission(memberId, existingTask.entryDate);
         saveState();
         resetTaskForm();
         renderEntryView();
         showToast(`Added ${subtasks.length} sub-task(s) to "${existingTask.taskName}".`);
       } else {
+        const todayIso = getTodayISO();
         state.tasks.unshift({
           id: uid("task"),
           memberId,
-          entryDate: getTodayISO(),
+          entryDate: todayIso,
           taskName,
           subtasks,
         });
+        recordSubmission(memberId, todayIso);
         saveState();
         resetTaskForm();
         renderEntryView();
@@ -1741,6 +1935,27 @@
     document.getElementById("noteFollowups").addEventListener("input", saveManagerNotes);
     document.getElementById("btnCopyDailySummary").addEventListener("click", copyDailySummaryToClipboard);
     document.getElementById("btnManagerExport").addEventListener("click", exportExcelDownload);
+
+    // Day-by-Day Submission Tracker controls
+    const histDateInput = document.getElementById("managerHistoryDate");
+    const subFilter = document.getElementById("managerSubmissionFilter");
+    if (histDateInput) {
+      histDateInput.value = getTodayISO();
+      histDateInput.addEventListener("change", renderManagerDayTracker);
+    }
+    if (subFilter) subFilter.addEventListener("change", renderManagerDayTracker);
+    document.getElementById("btnPrevDay").addEventListener("click", () => {
+      histDateInput.value = addDaysISO(histDateInput.value || getTodayISO(), -1);
+      renderManagerDayTracker();
+    });
+    document.getElementById("btnNextDay").addEventListener("click", () => {
+      histDateInput.value = addDaysISO(histDateInput.value || getTodayISO(), 1);
+      renderManagerDayTracker();
+    });
+    document.getElementById("btnTodayDay").addEventListener("click", () => {
+      histDateInput.value = getTodayISO();
+      renderManagerDayTracker();
+    });
 
     // Excel dropdown & controls
     const btnExcelMenu = document.getElementById("btnExcelMenu");
