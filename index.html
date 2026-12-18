@@ -42,6 +42,7 @@
         <button class="tab-btn active" data-view="entry" role="tab" aria-selected="true">Daily Update</button>
         <button class="tab-btn" id="tabStandupBtn" data-view="standup" role="tab" aria-selected="false">Stand-up (13)</button>
         <button class="tab-btn" data-view="board" role="tab" aria-selected="false">Task Board</button>
+        <button class="tab-btn" data-view="sheet" role="tab" aria-selected="false">Monthly Sheet</button>
         <button class="tab-btn" data-view="manager" role="tab" aria-selected="false">Manager View</button>
       </nav>
 
@@ -303,6 +304,58 @@
           </div>
         </div>
       </section>
+      <!-- ==================== VIEW 3.5: MONTHLY SHEET (EXCEL VIEW) ==================== -->
+      <section id="view-sheet" class="view">
+        <div class="sheet-toolbar card">
+          <div class="sheet-toolbar-left">
+            <div>
+              <h2 id="sheetTitleHeading">Monthly Sheet — December 2026</h2>
+              <p class="hint" id="sheetSubtitle">Excel-style month tabs with day-wise columns &amp; one row per employee</p>
+            </div>
+          </div>
+
+          <div class="sheet-toolbar-controls">
+            <div class="year-stepper" aria-label="Select year">
+              <button type="button" id="btnSheetPrevYear" class="btn btn-secondary btn-sm" title="Previous year">&lsaquo;</button>
+              <span id="sheetYearLabel" class="year-label">2026</span>
+              <button type="button" id="btnSheetNextYear" class="btn btn-secondary btn-sm" title="Next year">&rsaquo;</button>
+            </div>
+
+            <select id="sheetPodFilter" class="select-sm" aria-label="Filter by project or role">
+              <option value="ALL">All Projects / Roles</option>
+            </select>
+
+            <select id="sheetModeSelect" class="select-sm" aria-label="Cell display mode" title="Choose how tasks appear on each day">
+              <option value="active">Active &amp; Logged</option>
+              <option value="logged">Logged Date Only</option>
+            </select>
+
+            <input type="text" id="sheetSearch" class="sheet-search-input" placeholder="Search employee, task..." />
+
+            <button type="button" id="btnSheetJumpToday" class="btn btn-secondary btn-sm" title="Scroll to today's column">Today</button>
+            <button type="button" id="btnSheetExportExcel" class="btn btn-primary btn-sm" title="Export Excel workbook with month-wise tabs">Export .xlsx</button>
+          </div>
+        </div>
+
+        <div class="excel-workbook-shell card">
+          <div id="sheetGridScroll" class="excel-grid-scroll">
+            <table id="monthlySheetTable" class="excel-grid-table" aria-label="Monthly employee progress spreadsheet"></table>
+          </div>
+
+          <div class="excel-tab-bar" role="tablist" aria-label="Month tabs">
+            <div class="excel-tab-bar-label" title="Month-wise worksheet tabs">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="3" y="3" width="18" height="18" rx="2"></rect>
+                <line x1="3" y1="9" x2="21" y2="9"></line>
+                <line x1="9" y1="21" x2="9" y2="9"></line>
+              </svg>
+              <span>Sheets</span>
+            </div>
+            <div id="sheetMonthTabs" class="excel-month-tabs"></div>
+          </div>
+        </div>
+      </section>
+
       <!-- ==================== VIEW 4: MANAGER DAILY VIEW ==================== -->
       <section id="view-manager" class="view">
         <div class="manager-header-bar card">
@@ -458,6 +511,29 @@
         </div>
         <div class="footer-right">
           <button type="button" id="btnSaveTeam" class="btn btn-primary btn-sm">Save Roster</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: SHEET CELL DETAILS ==================== -->
+  <div id="sheetCellModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="sheetCellModalTitle">
+    <div class="modal-backdrop"></div>
+    <div class="modal-content sheet-cell-modal-content card">
+      <div class="modal-header">
+        <div>
+          <h2 id="sheetCellModalTitle">Day Details</h2>
+          <p class="hint" id="sheetCellModalSubtitle"></p>
+        </div>
+        <button type="button" id="btnCloseSheetCellModal" class="btn btn-ghost btn-icon" aria-label="Close">&times;</button>
+      </div>
+      <div id="sheetCellModalBody" class="sheet-cell-modal-body"></div>
+      <div class="modal-footer">
+        <div class="footer-left">
+          <button type="button" id="btnSheetCellOpenMember" class="btn btn-primary btn-sm">Open in Daily Update</button>
+        </div>
+        <div class="footer-right">
+          <button type="button" id="btnSheetCellCloseBtn" class="btn btn-secondary btn-sm">Close</button>
         </div>
       </div>
     </div>

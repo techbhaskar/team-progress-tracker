@@ -2,6 +2,12 @@
   const STORAGE_KEY = "team_progress_tracker_v3";
   const THEME_KEY = "team_pulse_theme";
   const STATUSES = ["To Do", "In Progress", "In Review", "Done"];
+  const MONTH_SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  const MONTH_FULL = [
+    "January", "February", "March", "April", "May", "June",
+    "July", "August", "September", "October", "November", "December",
+  ];
+  const WEEKDAY_SHORT = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
   // ---- Theme Toggle (Dark / Light) ----
   function applyTheme(theme) {
@@ -102,6 +108,85 @@
     return subtask.endDate < getTodayISO();
   }
 
+  // ---- Date-wise Status History Helpers ----
+  function ensureSubtaskStatusHistory(sub, fallbackDate) {
+    if (!sub.statusHistory || typeof sub.statusHistory !== "object" || Array.isArray(sub.statusHistory)) {
+      sub.statusHistory = {};
+    }
+    const status = STATUSES.includes(sub.status) ? sub.status : "To Do";
+    if (Object.keys(sub.statusHistory).length === 0) {
+      const seedDate = fallbackDate || sub.startDate || getTodayISO();
+      sub.statusHistory[seedDate] = status;
+    }
+    return sub.statusHistory;
+  }
+
+  function recordSubtaskStatus(sub, newStatus, dateIso = getTodayISO()) {
+    const resolved = STATUSES.includes(newStatus) ? newStatus : "To Do";
+    if (!sub.statusHistory || typeof sub.statusHistory !== "object" || Array.isArray(sub.statusHistory)) {
+      sub.statusHistory = {};
+    }
+    sub.status = resolved;
+    sub.statusHistory[dateIso] = resolved;
+  }
+
+  function getSubtaskStatusForDate(sub, dateIso) {
+    const hist = sub.statusHistory;
+    if (!hist || typeof hist !== "object") {
+      return sub.status || "To Do";
+    }
+    if (hist[dateIso]) return hist[dateIso];
+
+    const dates = Object.keys(hist)
+      .filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d))
+      .sort((a, b) => a.localeCompare(b));
+    if (dates.length === 0) return sub.status || "To Do";
+
+    // Find the latest recorded status on or before dateIso
+    let matched = null;
+    for (let i = 0; i < dates.length; i++) {
+      if (dates[i] <= dateIso) matched = hist[dates[i]];
+      else break;
+    }
+    return matched || hist[dates[0]] || sub.status || "To Do";
+  }
+
+  function serializeStatusHistory(hist) {
+    if (!hist || typeof hist !== "object") return "";
+    return Object.keys(hist)
+      .filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d) && hist[d])
+      .sort((a, b) => a.localeCompare(b))
+      .map((d) => `${d}: ${hist[d]}`)
+      .join(" | ");
+  }
+
+  function parseStatusHistoryString(str) {
+    const map = {};
+    if (!str) return map;
+    String(str)
+      .split("|")
+      .map((part) => part.trim())
+      .filter(Boolean)
+      .forEach((part) => {
+        const idx = part.indexOf(":");
+        if (idx === -1) return;
+        const dt = part.slice(0, idx).trim();
+        const st = part.slice(idx + 1).trim();
+        if (/^\d{4}-\d{2}-\d{2}$/.test(dt) && STATUSES.includes(st)) {
+          map[dt] = st;
+        }
+      });
+    return map;
+  }
+
+  function normalizeTasksStatusHistory(tasks) {
+    (tasks || []).forEach((task) => {
+      (task.subtasks || []).forEach((sub) => {
+        ensureSubtaskStatusHistory(sub, task.entryDate || sub.startDate || getTodayISO());
+      });
+    });
+  }
+
   // ---- Display Project if present, otherwise Role ----
   function getMemberProjectOrRole(member) {
     if (!member) return "Unassigned";
@@ -198,6 +283,7 @@
           if (!parsed.submissionHistory || typeof parsed.submissionHistory !== "object") {
             parsed.submissionHistory = {};
           }
+          normalizeTasksStatusHistory(parsed.tasks);
           return parsed;
         }
       }
@@ -382,6 +468,10 @@
     if (viewName === "entry") renderEntryView();
     if (viewName === "standup") renderStandupView();
     if (viewName === "board") renderBoardView();
+    if (viewName === "sheet") {
+      renderSheetView();
+      setTimeout(() => scrollSheetToToday(false), 30);
+    }
     if (viewName === "manager") renderManagerView();
   }
 
@@ -391,11 +481,13 @@
     const boardMemberSelect = document.getElementById("boardMemberFilter");
     const standupPodSelect = document.getElementById("standupPodFilter");
     const boardPodSelect = document.getElementById("boardPodFilter");
+    const sheetPodSelect = document.getElementById("sheetPodFilter");
 
     const prevEntry = entrySelect.value;
     const prevBoardMember = boardMemberSelect.value;
     const prevStandupPod = standupPodSelect.value;
     const prevBoardPod = boardPodSelect.value;
+    const prevSheetPod = sheetPodSelect ? sheetPodSelect.value : "ALL";
 
     entrySelect.innerHTML = state.members
       .map((m) => `<option value="${escapeHtml(m.id)}">${escapeHtml(m.name)} (${escapeHtml(getMemberProjectOrRole(m))})</option>`)
@@ -415,8 +507,10 @@
       groups.map((g) => `<option value="${escapeHtml(g)}">${escapeHtml(g)}</option>`).join("");
     standupPodSelect.innerHTML = groupOpts;
     boardPodSelect.innerHTML = groupOpts;
+    if (sheetPodSelect) sheetPodSelect.innerHTML = groupOpts;
     if (prevStandupPod) standupPodSelect.value = prevStandupPod;
     if (prevBoardPod) boardPodSelect.value = prevBoardPod;
+    if (sheetPodSelect && prevSheetPod) sheetPodSelect.value = prevSheetPod;
 
     document.getElementById("btnTeamSettings").textContent = `Team (${state.members.length})`;
     const standupTab = document.getElementById("tabStandupBtn");
@@ -701,12 +795,20 @@
         if (!subObj) return;
 
         const commitEdit = () => {
+          const prevStatus = subObj.status;
+          const nextStatus = tr.querySelector(".edit-sub-status").value;
+          const todayIso = getTodayISO();
           subObj.name = tr.querySelector(".edit-sub-name").value.trim() || subObj.name;
           subObj.startDate = tr.querySelector(".edit-sub-start").value;
           subObj.endDate = tr.querySelector(".edit-sub-end").value;
-          subObj.status = tr.querySelector(".edit-sub-status").value;
           subObj.remarks = tr.querySelector(".edit-sub-remarks").value.trim();
-          task.entryDate = getTodayISO();
+          ensureSubtaskStatusHistory(subObj, task.entryDate || subObj.startDate || todayIso);
+          if (nextStatus !== prevStatus || !subObj.statusHistory[todayIso]) {
+            recordSubtaskStatus(subObj, nextStatus, todayIso);
+          } else {
+            subObj.status = nextStatus;
+          }
+          task.entryDate = todayIso;
           recordSubmission(task.memberId, task.entryDate);
           saveState();
         };
@@ -995,8 +1097,10 @@
     if (!task) return;
     const sub = task.subtasks.find((s) => s.id === subId);
     if (!sub || sub.status === newStatus) return;
-    sub.status = newStatus;
-    task.entryDate = getTodayISO();
+    const todayIso = getTodayISO();
+    ensureSubtaskStatusHistory(sub, task.entryDate || sub.startDate || todayIso);
+    recordSubtaskStatus(sub, newStatus, todayIso);
+    task.entryDate = todayIso;
     recordSubmission(task.memberId, task.entryDate);
     saveState();
     renderBoardView();
@@ -1024,6 +1128,449 @@
         } catch (err) {
           console.warn("Invalid drag payload", err);
         }
+      });
+    });
+  }
+
+  // ---- VIEW 3.5: MONTHLY SHEET (EXCEL-STYLE MONTH TABS & DAY COLUMNS) ----
+  const initNow = new Date();
+  let sheetSelectedYear = initNow.getFullYear();
+  let sheetSelectedMonth = initNow.getMonth(); // 0..11
+  let sheetActiveCellMemberId = null;
+
+  function getDaysInMonth(year, monthIndex) {
+    const daysCount = new Date(year, monthIndex + 1, 0).getDate();
+    const mm = String(monthIndex + 1).padStart(2, "0");
+    const list = [];
+    for (let d = 1; d <= daysCount; d++) {
+      const dd = String(d).padStart(2, "0");
+      const dt = new Date(year, monthIndex, d);
+      const wdIdx = dt.getDay();
+      const weekday = WEEKDAY_SHORT[wdIdx];
+      list.push({
+        day: d,
+        dd,
+        iso: `${year}-${mm}-${dd}`,
+        weekday,
+        isWeekend: wdIdx === 0 || wdIdx === 6,
+        headerLabel: `${dd} ${weekday}`,
+      });
+    }
+    return list;
+  }
+
+  function getSheetDisplayMode() {
+    const sel = document.getElementById("sheetModeSelect");
+    return sel ? sel.value : "active";
+  }
+
+  function getMemberDayEntries(memberId, dateIso, mode = "active") {
+    const entries = [];
+    state.tasks.forEach((task) => {
+      if (task.memberId !== memberId) return;
+      const isEntryDay = task.entryDate === dateIso;
+      if (!task.subtasks || task.subtasks.length === 0) {
+        if (isEntryDay) {
+          entries.push({
+            taskId: task.id,
+            taskName: task.taskName,
+            subtaskId: "",
+            subtaskName: "",
+            status: "To Do",
+            remarks: "",
+            startDate: task.entryDate,
+            endDate: task.entryDate,
+            entryDate: task.entryDate,
+          });
+        }
+        return;
+      }
+
+      task.subtasks.forEach((sub) => {
+        const hasHistoryOnDate = Boolean(
+          sub.statusHistory && Object.prototype.hasOwnProperty.call(sub.statusHistory, dateIso)
+        );
+        let matches = false;
+        if (mode === "logged") {
+          matches = isEntryDay || hasHistoryOnDate;
+        } else {
+          const inSpan = Boolean(sub.startDate && sub.endDate && sub.startDate <= dateIso && dateIso <= sub.endDate);
+          const onStart = Boolean(sub.startDate && sub.startDate === dateIso);
+          matches = isEntryDay || hasHistoryOnDate || inSpan || onStart;
+        }
+        if (matches) {
+          entries.push({
+            taskId: task.id,
+            taskName: task.taskName,
+            subtaskId: sub.id,
+            subtaskName: sub.name,
+            status: getSubtaskStatusForDate(sub, dateIso),
+            statusHistory: sub.statusHistory || {},
+            remarks: sub.remarks || "",
+            startDate: sub.startDate || "",
+            endDate: sub.endDate || "",
+            entryDate: task.entryDate || "",
+          });
+        }
+      });
+    });
+    return entries;
+  }
+
+  function formatDayEntriesForExcel(entries, isSubmitted) {
+    if (entries.length === 0) {
+      return isSubmitted ? "Submitted" : "";
+    }
+    return entries
+      .map((e) => {
+        const label = e.subtaskName ? `${e.taskName}: ${e.subtaskName}` : e.taskName;
+        return `${label} [${e.status}]`;
+      })
+      .join("\n");
+  }
+
+  function getMonthActivityCount(year, monthIndex, mode) {
+    const prefix = `${year}-${String(monthIndex + 1).padStart(2, "0")}`;
+    let count = 0;
+    const days = getDaysInMonth(year, monthIndex);
+    const firstIso = days[0].iso;
+    const lastIso = days[days.length - 1].iso;
+
+    state.tasks.forEach((task) => {
+      if (mode === "logged") {
+        const entryInMonth = task.entryDate && task.entryDate.startsWith(prefix);
+        if (!task.subtasks || task.subtasks.length === 0) {
+          if (entryInMonth) count += 1;
+          return;
+        }
+        task.subtasks.forEach((sub) => {
+          const histInMonth = Object.keys(sub.statusHistory || {}).some((d) => d.startsWith(prefix));
+          if (entryInMonth || histInMonth) count += 1;
+        });
+      } else {
+        const entryInMonth = task.entryDate && task.entryDate.startsWith(prefix);
+        if (!task.subtasks || task.subtasks.length === 0) {
+          if (entryInMonth) count += 1;
+          return;
+        }
+        task.subtasks.forEach((sub) => {
+          const histInMonth = Object.keys(sub.statusHistory || {}).some((d) => d.startsWith(prefix));
+          const overlaps =
+            entryInMonth ||
+            histInMonth ||
+            (sub.startDate && sub.startDate.startsWith(prefix)) ||
+            (sub.endDate && sub.endDate.startsWith(prefix)) ||
+            (sub.startDate && sub.endDate && sub.startDate <= lastIso && sub.endDate >= firstIso);
+          if (overlaps) count += 1;
+        });
+      }
+    });
+    return count;
+  }
+
+  function collectWorkbookMonths() {
+    const monthSet = new Set();
+    const today = getTodayISO();
+    monthSet.add(today.slice(0, 7));
+    monthSet.add(`${sheetSelectedYear}-${String(sheetSelectedMonth + 1).padStart(2, "0")}`);
+
+    const addIsoMonth = (iso) => {
+      if (typeof iso === "string" && /^\d{4}-\d{2}-\d{2}$/.test(iso)) {
+        monthSet.add(iso.slice(0, 7));
+      }
+    };
+
+    state.tasks.forEach((task) => {
+      addIsoMonth(task.entryDate);
+      (task.subtasks || []).forEach((sub) => {
+        addIsoMonth(sub.startDate);
+        addIsoMonth(sub.endDate);
+        Object.keys(sub.statusHistory || {}).forEach(addIsoMonth);
+        if (
+          sub.startDate &&
+          sub.endDate &&
+          /^\d{4}-\d{2}-\d{2}$/.test(sub.startDate) &&
+          /^\d{4}-\d{2}-\d{2}$/.test(sub.endDate) &&
+          sub.startDate <= sub.endDate
+        ) {
+          let [sy, sm] = sub.startDate.split("-").map(Number);
+          const [ey, em] = sub.endDate.split("-").map(Number);
+          let guard = 0;
+          while ((sy < ey || (sy === ey && sm <= em)) && guard < 12) {
+            monthSet.add(`${sy}-${String(sm).padStart(2, "0")}`);
+            sm += 1;
+            if (sm > 12) {
+              sm = 1;
+              sy += 1;
+            }
+            guard += 1;
+          }
+        }
+      });
+    });
+
+    Object.keys(state.submissionHistory || {}).forEach(addIsoMonth);
+    Object.keys(state.managerNotes || {}).forEach(addIsoMonth);
+
+    return [...monthSet].sort((a, b) => a.localeCompare(b));
+  }
+
+  function openSheetCellModal(memberId, dateIso) {
+    const member = getMemberById(memberId);
+    const mode = getSheetDisplayMode();
+    const entries = getMemberDayEntries(memberId, dateIso, mode);
+    const submitted = getSubmittedMemberIdsForDate(dateIso).has(memberId);
+    sheetActiveCellMemberId = memberId;
+
+    const [y, m, d] = dateIso.split("-").map(Number);
+    const dt = new Date(y, m - 1, d);
+    const prettyDate = `${WEEKDAY_SHORT[dt.getDay()]}, ${String(d).padStart(2, "0")} ${MONTH_FULL[m - 1]} ${y}`;
+
+    document.getElementById("sheetCellModalTitle").textContent = `${member.name} — ${prettyDate}`;
+    document.getElementById("sheetCellModalSubtitle").textContent = `${getMemberProjectOrRole(member)} · ${member.location || "Offshore"}`;
+
+    const body = document.getElementById("sheetCellModalBody");
+    if (entries.length === 0) {
+      body.innerHTML = `
+        <div class="empty-state">
+          ${submitted
+            ? "Marked as submitted on this day, with no specific task rows matched."
+            : "No tasks or sub-tasks logged for this employee on this day."}
+        </div>
+      `;
+    } else {
+      body.innerHTML = entries
+        .map((e) => {
+          const histEntries = Object.keys(e.statusHistory || {})
+            .filter((dt) => /^\d{4}-\d{2}-\d{2}$/.test(dt))
+            .sort((a, b) => a.localeCompare(b));
+          const timelineHtml = histEntries.length
+            ? `
+              <div class="sheet-status-timeline">
+                <span class="timeline-label">Status History:</span>
+                ${histEntries
+                  .map((dt) => `
+                    <span class="timeline-chip ${dt === dateIso ? "is-selected-day" : ""}">
+                      <strong>${escapeHtml(dt)}</strong>: ${escapeHtml(e.statusHistory[dt])}
+                    </span>
+                  `)
+                  .join('<span class="timeline-arrow">&rarr;</span>')}
+              </div>
+            `
+            : "";
+          return `
+            <div class="sheet-detail-item">
+              <div class="sheet-detail-top">
+                <div>
+                  <div class="sheet-detail-task">${escapeHtml(e.taskName)}</div>
+                  ${e.subtaskName ? `<div class="sheet-detail-sub">${escapeHtml(e.subtaskName)}</div>` : ""}
+                </div>
+                <span class="status-pill ${statusClass(e.status)}">${escapeHtml(e.status)}</span>
+              </div>
+              <div class="sheet-detail-meta">
+                ${e.startDate || e.endDate ? `<span>Schedule: ${escapeHtml(e.startDate || "—")} → ${escapeHtml(e.endDate || "—")}</span>` : ""}
+                ${e.entryDate ? `<span>Last Updated: ${escapeHtml(e.entryDate)}</span>` : ""}
+              </div>
+              ${timelineHtml}
+              ${e.remarks ? `<div class="subtask-remarks">${escapeHtml(e.remarks)}</div>` : ""}
+            </div>
+          `;
+        })
+        .join("");
+    }
+
+    document.getElementById("sheetCellModal").classList.remove("hidden");
+  }
+
+  function closeSheetCellModal() {
+    document.getElementById("sheetCellModal").classList.add("hidden");
+  }
+
+  function scrollSheetToToday(smooth = true) {
+    const container = document.getElementById("sheetGridScroll");
+    if (!container) return;
+    const todayTh = container.querySelector("th.is-today");
+    if (!todayTh) return;
+    const targetLeft = Math.max(0, todayTh.offsetLeft - 340);
+    container.scrollTo({ left: targetLeft, behavior: smooth ? "smooth" : "auto" });
+  }
+
+  function renderSheetMonthTabs() {
+    const tabsEl = document.getElementById("sheetMonthTabs");
+    if (!tabsEl) return;
+    const mode = getSheetDisplayMode();
+    const todayIso = getTodayISO();
+    const todayYm = todayIso.slice(0, 7);
+
+    tabsEl.innerHTML = MONTH_SHORT.map((shortName, idx) => {
+      const ym = `${sheetSelectedYear}-${String(idx + 1).padStart(2, "0")}`;
+      const isActive = idx === sheetSelectedMonth;
+      const isCurrent = ym === todayYm;
+      const actCount = getMonthActivityCount(sheetSelectedYear, idx, mode);
+      return `
+        <button
+          type="button"
+          class="excel-month-tab ${isActive ? "active" : ""} ${isCurrent ? "is-current-month" : ""}"
+          data-month-index="${idx}"
+          role="tab"
+          aria-selected="${isActive}"
+          title="${MONTH_FULL[idx]} ${sheetSelectedYear}${actCount ? ` (${actCount} active items)` : ""}"
+        >
+          <span>${shortName} ${sheetSelectedYear}</span>
+          ${actCount > 0 ? `<span class="sheet-tab-dot" title="${actCount} items">${actCount}</span>` : ""}
+        </button>
+      `;
+    }).join("");
+
+    tabsEl.querySelectorAll(".excel-month-tab").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        sheetSelectedMonth = Number(btn.dataset.monthIndex);
+        renderSheetView();
+      });
+    });
+  }
+
+  function renderSheetView() {
+    const table = document.getElementById("monthlySheetTable");
+    if (!table) return;
+
+    const today = getTodayISO();
+    const mode = getSheetDisplayMode();
+    const podFilter = document.getElementById("sheetPodFilter")?.value || "ALL";
+    const query = (document.getElementById("sheetSearch")?.value || "").trim().toLowerCase();
+
+    const titleEl = document.getElementById("sheetTitleHeading");
+    const yearEl = document.getElementById("sheetYearLabel");
+    if (titleEl) titleEl.textContent = `Monthly Sheet — ${MONTH_FULL[sheetSelectedMonth]} ${sheetSelectedYear}`;
+    if (yearEl) yearEl.textContent = String(sheetSelectedYear);
+
+    renderSheetMonthTabs();
+
+    const days = getDaysInMonth(sheetSelectedYear, sheetSelectedMonth);
+    const daySubmittedSets = days.map((d) => getSubmittedMemberIdsForDate(d.iso));
+
+    // Filter members by project/role and search query
+    const filteredMembers = state.members.filter((m) => {
+      const group = getMemberProjectOrRole(m);
+      if (podFilter !== "ALL" && group !== podFilter) return false;
+      if (!query) return true;
+      if (
+        m.name.toLowerCase().includes(query) ||
+        group.toLowerCase().includes(query) ||
+        (m.location || "").toLowerCase().includes(query)
+      ) {
+        return true;
+      }
+      // Also match if any entry in this month matches search
+      return days.some((d) => {
+        const entries = getMemberDayEntries(m.id, d.iso, mode);
+        return entries.some(
+          (e) =>
+            e.taskName.toLowerCase().includes(query) ||
+            e.subtaskName.toLowerCase().includes(query) ||
+            e.status.toLowerCase().includes(query) ||
+            e.remarks.toLowerCase().includes(query)
+        );
+      });
+    });
+
+    const headerCells = days
+      .map((d) => {
+        const isToday = d.iso === today;
+        const cls = [
+          "excel-day-th",
+          d.isWeekend ? "is-weekend" : "",
+          isToday ? "is-today" : "",
+        ].filter(Boolean).join(" ");
+        return `
+          <th class="${cls}" data-date="${d.iso}" title="${d.iso}">
+            <div class="day-th-num">${d.dd}</div>
+            <div class="day-th-wd">${d.weekday}</div>
+          </th>
+        `;
+      })
+      .join("");
+
+    const bodyRows = filteredMembers.length === 0
+      ? `<tr><td colspan="${days.length + 3}" class="excel-empty-row">No matching employees for this filter.</td></tr>`
+      : filteredMembers
+          .map((m, rowIdx) => {
+            const group = getMemberProjectOrRole(m);
+            const dayCells = days
+              .map((d, dIdx) => {
+                const isToday = d.iso === today;
+                const entries = getMemberDayEntries(m.id, d.iso, mode);
+                const submitted = daySubmittedSets[dIdx].has(m.id);
+                const tdCls = [
+                  "excel-day-cell",
+                  d.isWeekend ? "is-weekend" : "",
+                  isToday ? "is-today" : "",
+                  entries.length > 0 ? "has-entries" : "",
+                ].filter(Boolean).join(" ");
+
+                let cellContent = `<span class="excel-empty-dash">—</span>`;
+                if (entries.length > 0) {
+                  const maxVisible = 3;
+                  const visible = entries.slice(0, maxVisible);
+                  const moreCount = entries.length - visible.length;
+                  cellContent =
+                    `<div class="excel-cell-items">` +
+                    visible
+                      .map((e) => {
+                        const label = e.subtaskName ? `${e.taskName}: ${e.subtaskName}` : e.taskName;
+                        return `
+                          <div class="excel-entry-chip ${statusClass(e.status)}" title="${escapeHtml(`${label} [${e.status}]`)}">
+                            <span class="excel-entry-text">${escapeHtml(label)}</span>
+                            <span class="excel-entry-status">${escapeHtml(e.status)}</span>
+                          </div>
+                        `;
+                      })
+                      .join("") +
+                    (moreCount > 0 ? `<div class="excel-more-tag">+${moreCount} more</div>` : "") +
+                    `</div>`;
+                } else if (submitted) {
+                  cellContent = `<span class="excel-submitted-tag">✓ Submitted</span>`;
+                }
+
+                return `<td class="${tdCls}" data-member-id="${escapeHtml(m.id)}" data-date="${d.iso}" title="Click to view details">${cellContent}</td>`;
+              })
+              .join("");
+
+            return `
+              <tr>
+                <td class="excel-sticky-col col-idx">${rowIdx + 1}</td>
+                <td class="excel-sticky-col col-emp">
+                  <div class="excel-emp-cell">
+                    <span class="avatar avatar-sm" style="${getAvatarStyle(m.name)}">${escapeHtml(getInitials(m.name))}</span>
+                    <span class="excel-emp-name" title="${escapeHtml(m.name)}">${escapeHtml(m.name)}</span>
+                  </div>
+                </td>
+                <td class="excel-sticky-col col-proj">
+                  <span class="project-pill" title="${escapeHtml(group)}">${escapeHtml(group)}</span>
+                </td>
+                ${dayCells}
+              </tr>
+            `;
+          })
+          .join("");
+
+    table.innerHTML = `
+      <thead>
+        <tr>
+          <th class="excel-sticky-col col-idx">#</th>
+          <th class="excel-sticky-col col-emp">Employee</th>
+          <th class="excel-sticky-col col-proj">Project / Role</th>
+          ${headerCells}
+        </tr>
+      </thead>
+      <tbody>
+        ${bodyRows}
+      </tbody>
+    `;
+
+    table.querySelectorAll("td.excel-day-cell").forEach((td) => {
+      td.addEventListener("click", () => {
+        openSheetCellModal(td.dataset.memberId, td.dataset.date);
       });
     });
   }
@@ -1396,8 +1943,65 @@
   function buildWorkbook() {
     const today = getTodayISO();
     const wb = XLSX.utils.book_new();
+    const mode = getSheetDisplayMode();
 
-    // Sheet 1: Team_Progress (1 row per sub-task)
+    // Month-wise sheets FIRST (e.g., "Dec 2026"): day-wise columns, one row per employee
+    const workbookMonths = collectWorkbookMonths();
+    workbookMonths.forEach((ym) => {
+      const [yearStr, monthStr] = ym.split("-");
+      const year = Number(yearStr);
+      const monthIdx = Number(monthStr) - 1;
+      const days = getDaysInMonth(year, monthIdx);
+      const daySubmittedSets = days.map((d) => getSubmittedMemberIdsForDate(d.iso));
+
+      const monthRows = state.members.map((m) => {
+        const row = {
+          "Employee": m.name,
+          "Project / Role": getMemberProjectOrRole(m),
+          "Location": m.location || "",
+        };
+        days.forEach((d, idx) => {
+          const entries = getMemberDayEntries(m.id, d.iso, mode);
+          row[d.headerLabel] = formatDayEntriesForExcel(entries, daySubmittedSets[idx].has(m.id));
+        });
+        return row;
+      });
+
+      const emptyFallback = [{
+        "Employee": "",
+        "Project / Role": "",
+        "Location": "",
+        ...Object.fromEntries(days.map((d) => [d.headerLabel, ""])),
+      }];
+
+      const wsMonth = XLSX.utils.json_to_sheet(monthRows.length ? monthRows : emptyFallback);
+      wsMonth["!cols"] = [
+        { wch: 22 },
+        { wch: 18 },
+        { wch: 11 },
+        ...days.map(() => ({ wch: 26 })),
+      ];
+
+      // Adjust row heights so multiline task/sub-task entries are readable
+      const rowHeights = [{ hpt: 22 }];
+      monthRows.forEach((r) => {
+        let maxLines = 1;
+        days.forEach((d) => {
+          const val = String(r[d.headerLabel] || "");
+          if (val) {
+            const lines = val.split("\n").length;
+            if (lines > maxLines) maxLines = lines;
+          }
+        });
+        rowHeights.push({ hpt: Math.min(120, Math.max(20, maxLines * 16 + 4)) });
+      });
+      wsMonth["!rows"] = rowHeights;
+
+      const sheetName = `${MONTH_SHORT[monthIdx]} ${year}`;
+      XLSX.utils.book_append_sheet(wb, wsMonth, sheetName);
+    });
+
+    // Sheet: Team_Progress (1 row per sub-task)
     const progressRows = [];
     state.tasks.forEach((task) => {
       const member = getMemberById(task.memberId);
@@ -1415,6 +2019,7 @@
           "Start Date": sub.startDate,
           "End Date": sub.endDate,
           "Status": sub.status,
+          "Status History": serializeStatusHistory(sub.statusHistory),
           "Remarks": sub.remarks || "",
           "Task ID": task.id,
           "Sub-task ID": sub.id,
@@ -1436,6 +2041,7 @@
         "Start Date": "",
         "End Date": "",
         "Status": "",
+        "Status History": "",
         "Remarks": "",
         "Task ID": "",
         "Sub-task ID": "",
@@ -1444,7 +2050,7 @@
     wsProgress["!cols"] = [
       { wch: 12 }, { wch: 10 }, { wch: 22 }, { wch: 11 }, { wch: 20 }, { wch: 18 }, { wch: 20 },
       { wch: 28 }, { wch: 30 }, { wch: 12 }, { wch: 12 },
-      { wch: 14 }, { wch: 32 }, { wch: 18 }, { wch: 18 },
+      { wch: 14 }, { wch: 38 }, { wch: 32 }, { wch: 18 }, { wch: 18 },
     ];
     XLSX.utils.book_append_sheet(wb, wsProgress, "Team_Progress");
 
@@ -1521,6 +2127,50 @@
     wsHist["!cols"] = [{ wch: 12 }, { wch: 10 }, { wch: 22 }, { wch: 20 }, { wch: 12 }];
     XLSX.utils.book_append_sheet(wb, wsHist, "Submission_History");
 
+    // Sheet: Status_History (date-wise status audit trail per sub-task)
+    const statusAuditRows = [];
+    state.tasks.forEach((task) => {
+      const member = getMemberById(task.memberId);
+      (task.subtasks || []).forEach((sub) => {
+        const hist = ensureSubtaskStatusHistory(sub, task.entryDate || sub.startDate || today);
+        Object.keys(hist)
+          .filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d))
+          .sort((a, b) => a.localeCompare(b))
+          .forEach((dt) => {
+            statusAuditRows.push({
+              "Date": dt,
+              "Member ID": member.id,
+              "Member Name": member.name,
+              "Project / Role": getMemberProjectOrRole(member),
+              "Task Name": task.taskName,
+              "Sub-task Name": sub.name,
+              "Status": hist[dt],
+              "Task ID": task.id,
+              "Sub-task ID": sub.id,
+            });
+          });
+      });
+    });
+    statusAuditRows.sort((a, b) => b["Date"].localeCompare(a["Date"]) || a["Member Name"].localeCompare(b["Member Name"]));
+    const wsStatusHist = XLSX.utils.json_to_sheet(
+      statusAuditRows.length ? statusAuditRows : [{
+        "Date": today,
+        "Member ID": "",
+        "Member Name": "",
+        "Project / Role": "",
+        "Task Name": "",
+        "Sub-task Name": "",
+        "Status": "",
+        "Task ID": "",
+        "Sub-task ID": "",
+      }]
+    );
+    wsStatusHist["!cols"] = [
+      { wch: 12 }, { wch: 10 }, { wch: 22 }, { wch: 20 },
+      { wch: 28 }, { wch: 30 }, { wch: 14 }, { wch: 18 }, { wch: 18 },
+    ];
+    XLSX.utils.book_append_sheet(wb, wsStatusHist, "Status_History");
+
     return wb;
   }
 
@@ -1584,12 +2234,18 @@
 
       if (subName) {
         const rawStatus = String(row["Status"] || "To Do").trim();
+        const resolvedStatus = STATUSES.includes(rawStatus) ? rawStatus : "To Do";
+        const parsedStatusHist = parseStatusHistoryString(row["Status History"] || "");
+        if (Object.keys(parsedStatusHist).length === 0) {
+          parsedStatusHist[entryDate] = resolvedStatus;
+        }
         taskMap.get(taskId).subtasks.push({
           id: String(row["Sub-task ID"] || uid("sub")).trim(),
           name: subName,
           startDate: String(row["Start Date"] || entryDate).trim(),
           endDate: String(row["End Date"] || entryDate).trim(),
-          status: STATUSES.includes(rawStatus) ? rawStatus : "To Do",
+          status: resolvedStatus,
+          statusHistory: parsedStatusHist,
           remarks: String(row["Remarks"] || "").trim(),
         });
       }
@@ -1629,8 +2285,36 @@
       state.submissionHistory = parsedHist;
     }
 
+    // 5. Merge Status_History sheet if present
+    if (wb.SheetNames.includes("Status_History")) {
+      const stJson = XLSX.utils.sheet_to_json(wb.Sheets["Status_History"], { defval: "" });
+      const allTasks = Array.from(taskMap.values());
+      stJson.forEach((r) => {
+        const dt = String(r["Date"] || "").trim();
+        const st = String(r["Status"] || "").trim();
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(dt) || !STATUSES.includes(st)) return;
+        const tId = String(r["Task ID"] || "").trim();
+        const sId = String(r["Sub-task ID"] || "").trim();
+        const tName = String(r["Task Name"] || "").trim();
+        const sName = String(r["Sub-task Name"] || "").trim();
+        const taskObj =
+          allTasks.find((t) => tId && t.id === tId) ||
+          allTasks.find((t) => tName && t.taskName === tName);
+        if (!taskObj) return;
+        const subObj =
+          taskObj.subtasks.find((s) => sId && s.id === sId) ||
+          taskObj.subtasks.find((s) => sName && s.name === sName);
+        if (!subObj) return;
+        if (!subObj.statusHistory || typeof subObj.statusHistory !== "object") {
+          subObj.statusHistory = {};
+        }
+        subObj.statusHistory[dt] = st;
+      });
+    }
+
     state.members = members;
     state.tasks = Array.from(taskMap.values());
+    normalizeTasksStatusHistory(state.tasks);
     saveState(false);
     populateMemberAndPodDropdowns();
     renderCurrentView();
@@ -1789,6 +2473,7 @@
     if (view === "entry") renderEntryView();
     if (view === "standup") renderStandupView();
     if (view === "board") renderBoardView();
+    if (view === "sheet") renderSheetView();
     if (view === "manager") renderManagerView();
   }
 
@@ -1866,16 +2551,21 @@
       const taskName = document.getElementById("taskNameInput").value.trim();
       if (!taskName) return;
 
+      const todayIso = getTodayISO();
       const subRows = [...document.querySelectorAll("#subtaskRowsContainer .subtask-row")];
       const subtasks = subRows
-        .map((row) => ({
-          id: uid("sub"),
-          name: row.querySelector(".st-name").value.trim(),
-          startDate: row.querySelector(".st-start").value || getTodayISO(),
-          endDate: row.querySelector(".st-end").value || getTodayISO(),
-          status: row.querySelector(".st-status").value,
-          remarks: row.querySelector(".st-remarks").value.trim(),
-        }))
+        .map((row) => {
+          const st = row.querySelector(".st-status").value;
+          return {
+            id: uid("sub"),
+            name: row.querySelector(".st-name").value.trim(),
+            startDate: row.querySelector(".st-start").value || todayIso,
+            endDate: row.querySelector(".st-end").value || todayIso,
+            status: st,
+            statusHistory: { [todayIso]: st },
+            remarks: row.querySelector(".st-remarks").value.trim(),
+          };
+        })
         .filter((s) => s.name);
 
       if (subtasks.length === 0) {
@@ -1957,6 +2647,61 @@
       renderManagerDayTracker();
     });
 
+    // Monthly Sheet view controls
+    const btnSheetPrevYear = document.getElementById("btnSheetPrevYear");
+    const btnSheetNextYear = document.getElementById("btnSheetNextYear");
+    const sheetPodFilter = document.getElementById("sheetPodFilter");
+    const sheetModeSelect = document.getElementById("sheetModeSelect");
+    const sheetSearch = document.getElementById("sheetSearch");
+    const btnSheetJumpToday = document.getElementById("btnSheetJumpToday");
+    const btnSheetExportExcel = document.getElementById("btnSheetExportExcel");
+
+    if (btnSheetPrevYear) {
+      btnSheetPrevYear.addEventListener("click", () => {
+        sheetSelectedYear -= 1;
+        renderSheetView();
+      });
+    }
+    if (btnSheetNextYear) {
+      btnSheetNextYear.addEventListener("click", () => {
+        sheetSelectedYear += 1;
+        renderSheetView();
+      });
+    }
+    if (sheetPodFilter) sheetPodFilter.addEventListener("change", renderSheetView);
+    if (sheetModeSelect) sheetModeSelect.addEventListener("change", renderSheetView);
+    if (sheetSearch) sheetSearch.addEventListener("input", renderSheetView);
+    if (btnSheetJumpToday) {
+      btnSheetJumpToday.addEventListener("click", () => {
+        const now = new Date();
+        sheetSelectedYear = now.getFullYear();
+        sheetSelectedMonth = now.getMonth();
+        renderSheetView();
+        setTimeout(() => scrollSheetToToday(true), 40);
+      });
+    }
+    if (btnSheetExportExcel) {
+      btnSheetExportExcel.addEventListener("click", exportExcelDownload);
+    }
+
+    // Sheet cell detail modal listeners
+    const btnCloseSheetCellModal = document.getElementById("btnCloseSheetCellModal");
+    const btnSheetCellCloseBtn = document.getElementById("btnSheetCellCloseBtn");
+    const btnSheetCellOpenMember = document.getElementById("btnSheetCellOpenMember");
+    const sheetCellBackdrop = document.querySelector("#sheetCellModal .modal-backdrop");
+    if (btnCloseSheetCellModal) btnCloseSheetCellModal.addEventListener("click", closeSheetCellModal);
+    if (btnSheetCellCloseBtn) btnSheetCellCloseBtn.addEventListener("click", closeSheetCellModal);
+    if (sheetCellBackdrop) sheetCellBackdrop.addEventListener("click", closeSheetCellModal);
+    if (btnSheetCellOpenMember) {
+      btnSheetCellOpenMember.addEventListener("click", () => {
+        if (sheetActiveCellMemberId) {
+          document.getElementById("entryMemberSelect").value = sheetActiveCellMemberId;
+          closeSheetCellModal();
+          switchView("entry");
+        }
+      });
+    }
+
     // Excel dropdown & controls
     const btnExcelMenu = document.getElementById("btnExcelMenu");
     const excelMenu = document.getElementById("excelDropdownMenu");
@@ -2020,6 +2765,7 @@
 
     document.getElementById("btnLoadSample").addEventListener("click", () => {
       state.tasks = createSampleTasks(state.members);
+      normalizeTasksStatusHistory(state.tasks);
       saveState();
       document.getElementById("teamModal").classList.add("hidden");
       renderCurrentView();
@@ -2046,8 +2792,12 @@
     document.getElementById("btnCloseConfirmModal").addEventListener("click", () => closeConfirm(false));
     document.querySelector("#confirmModal .modal-backdrop").addEventListener("click", () => closeConfirm(false));
     document.addEventListener("keydown", (e) => {
-      if (e.key === "Escape" && !document.getElementById("confirmModal").classList.contains("hidden")) {
-        closeConfirm(false);
+      if (e.key === "Escape") {
+        if (!document.getElementById("confirmModal").classList.contains("hidden")) {
+          closeConfirm(false);
+        } else if (!document.getElementById("sheetCellModal").classList.contains("hidden")) {
+          closeSheetCellModal();
+        }
       }
     });
 
