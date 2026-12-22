@@ -29,6 +29,10 @@
   --info-soft: #eff6ff;
   --remarks-bg: #fff7ed;
   --remarks-text: #9a3412;
+  --weekend-head-bg: #fef3c7;
+  --weekend-cell-bg: #fffbeb;
+  --weekend-text: #b45309;
+  --weekend-border: #fde68a;
 
   --radius-sm: 8px;
   --radius: 12px;
@@ -66,6 +70,10 @@
   --info-soft: rgba(59, 130, 246, 0.16);
   --remarks-bg: rgba(249, 115, 22, 0.14);
   --remarks-text: #fdba74;
+  --weekend-head-bg: rgba(245, 158, 11, 0.22);
+  --weekend-cell-bg: rgba(245, 158, 11, 0.08);
+  --weekend-text: #fbbf24;
+  --weekend-border: rgba(245, 158, 11, 0.35);
 
   --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.25);
   --shadow-sm: 0 2px 6px rgba(0, 0, 0, 0.3);
@@ -2094,9 +2102,74 @@ input[readonly] {
   letter-spacing: 0.04em;
 }
 
-.excel-day-th.is-weekend,
+.excel-day-th.is-weekend {
+  background: var(--weekend-head-bg) !important;
+  border-bottom-color: var(--weekend-border) !important;
+}
+
+.excel-day-th.is-weekend .day-th-num,
+.excel-day-th.is-weekend .day-th-wd {
+  color: var(--weekend-text);
+}
+
 .excel-day-cell.is-weekend {
-  background: var(--surface-subtle);
+  background: var(--weekend-cell-bg);
+}
+
+.excel-grid-table tbody tr:hover td.excel-day-cell.is-weekend {
+  background: color-mix(in srgb, var(--weekend-head-bg) 55%, var(--surface-hover));
+}
+
+/* Manager View weekend highlights (Last 7 Days matrix & date summary) */
+.weekend-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 700;
+  background: var(--weekend-head-bg);
+  color: var(--weekend-text);
+  border: 1px solid var(--weekend-border);
+}
+
+.today-chip.weekend-chip {
+  background: var(--weekend-head-bg);
+  color: var(--weekend-text);
+  border-color: var(--weekend-border);
+}
+
+.matrix-table th.is-weekend {
+  background: var(--weekend-head-bg);
+}
+
+.matrix-table td.is-weekend {
+  background: var(--weekend-cell-bg);
+}
+
+.matrix-date-btn {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  line-height: 1.15;
+  gap: 1px;
+}
+
+.matrix-date-wd {
+  font-size: 9.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  opacity: 0.78;
+}
+
+.matrix-date-btn.is-weekend:not(.selected) {
+  color: var(--weekend-text);
+  border-color: var(--weekend-border);
+  background: var(--weekend-head-bg);
+}
+
+.matrix-date-btn.is-weekend .matrix-date-wd {
+  opacity: 1;
 }
 
 .excel-day-th.is-today {

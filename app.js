@@ -50,6 +50,22 @@
     return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}-${String(dt.getDate()).padStart(2, "0")}`;
   }
 
+  function getWeekdayIndex(iso) {
+    const [y, m, d] = String(iso || "").split("-").map(Number);
+    if (!y || !m || !d) return -1;
+    return new Date(y, m - 1, d).getDay();
+  }
+
+  function isWeekendISO(iso) {
+    const wd = getWeekdayIndex(iso);
+    return wd === 0 || wd === 6;
+  }
+
+  function getWeekdayShort(iso) {
+    const wd = getWeekdayIndex(iso);
+    return wd >= 0 ? WEEKDAY_SHORT[wd] : "";
+  }
+
   function uid(prefix) {
     return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
   }
@@ -2064,9 +2080,13 @@
     const submittedCount = state.members.filter((m) => submittedSet.has(m.id)).length;
     const notSubmittedCount = state.members.length - submittedCount;
 
+    const selectedIsWeekend = isWeekendISO(selectedDate);
+    const selectedWd = getWeekdayShort(selectedDate);
+
     if (summaryBar) {
       summaryBar.innerHTML = `
-        <span class="today-chip">Date: ${escapeHtml(selectedDate)}</span>
+        <span class="today-chip ${selectedIsWeekend ? "weekend-chip" : ""}">Date: ${escapeHtml(selectedDate)} (${escapeHtml(selectedWd)})</span>
+        ${selectedIsWeekend ? `<span class="weekend-badge">Weekend</span>` : ""}
         <span class="update-badge yes">Submitted: ${submittedCount} / ${state.members.length}</span>
         <span class="update-badge no">Not Submitted: ${notSubmittedCount}</span>
       `;
@@ -2123,23 +2143,28 @@
     const daySets = days.map((d) => getSubmittedMemberIdsForDate(d));
 
     const headerCells = days
-      .map(
-        (d) => `
-        <th>
-          <button type="button" class="matrix-date-btn ${d === selectedDate ? "selected" : ""}" data-date="${d}" title="${d}">
-            ${escapeHtml(formatShortDate(d))}
+      .map((d) => {
+        const wknd = isWeekendISO(d);
+        const wd = getWeekdayShort(d);
+        return `
+        <th class="${wknd ? "is-weekend" : ""}">
+          <button type="button" class="matrix-date-btn ${d === selectedDate ? "selected" : ""} ${wknd ? "is-weekend" : ""}" data-date="${d}" title="${d} (${wd})${wknd ? " — Weekend" : ""}">
+            <span class="matrix-date-num">${escapeHtml(formatShortDate(d))}</span>
+            <span class="matrix-date-wd">${escapeHtml(wd)}</span>
           </button>
         </th>
-      `
-      )
+      `;
+      })
       .join("");
 
     const bodyRows = state.members
       .map((m) => {
         const marks = daySets
           .map((set, idx) => {
+            const d = days[idx];
+            const wknd = isWeekendISO(d);
             const ok = set.has(m.id);
-            return `<td><span class="matrix-mark ${ok ? "yes" : "no"}" title="${escapeHtml(m.name)} on ${days[idx]}: ${ok ? "Submitted" : "Not Submitted"}">${ok ? "✓" : "—"}</span></td>`;
+            return `<td class="${wknd ? "is-weekend" : ""}"><span class="matrix-mark ${ok ? "yes" : "no"}" title="${escapeHtml(m.name)} on ${d} (${getWeekdayShort(d)}): ${ok ? "Submitted" : "Not Submitted"}">${ok ? "✓" : "—"}</span></td>`;
           })
           .join("");
         return `<tr><td>${escapeHtml(m.name)}</td>${marks}</tr>`;
