@@ -298,13 +298,285 @@
     };
   }
 
-  function saveState(showSavedBadge = true) {
+  // ---- Supabase Shared Cloud Persistence ----
+  const SUPABASE_URL = "https://vvwirjrckheiidurswwd.supabase.co";
+  const SUPABASE_PUBLISHABLE_KEY = "sb_publishable_GKFO7tE2y8flxwTAxePMOQ_GgLhsqOg";
+  let supabaseClient = null;
+  let cloudSyncTimer = null;
+  let cloudSyncInFlight = false;
+  let cloudSyncPending = false;
+  let cloudReady = false;
+  let syncedCloudIds = {
+    members: new Set(),
+    tasks: new Set(),
+    subtasks: new Set(),
+  };
+
+  function getSupabaseClient() {
+    if (supabaseClient) return supabaseClient;
+    if (window.supabase && typeof window.supabase.createClient === "function") {
+      supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY);
+    }
+    return supabaseClient;
+  }
+
+  function snapshotCloudIdsFromState() {
+    syncedCloudIds.members = new Set((state.members || []).map((m) => m.id));
+    syncedCloudIds.tasks = new Set((state.tasks || []).map((t) => t.id));
+    syncedCloudIds.subtasks = new Set(
+      (state.tasks || []).flatMap((t) => (t.subtasks || []).map((s) => s.id))
+    );
+  }
+
+  async function loadFromSupabase(showToastOnSuccess = false) {
+    const sb = getSupabaseClient();
+    if (!sb) {
+      updateSyncBadge("Local only (offline)", false);
+      return false;
+    }
+
+    updateSyncBadge("Loading cloud...", false);
+    try {
+      const [memRes, taskRes, subRes, notesRes, histRes] = await Promise.all([
+        sb.from("team_members").select("*").order("sort_order", { ascending: true }),
+        sb.from("tasks").select("*").order("entry_date", { ascending: false }),
+        sb.from("subtasks").select("*").order("sort_order", { ascending: true }),
+        sb.from("manager_notes").select("*"),
+        sb.from("submission_history").select("*"),
+      ]);
+
+      const firstErr = memRes.error || taskRes.error || subRes.error || notesRes.error || histRes.error;
+      if (firstErr) throw firstErr;
+
+      const members = (memRes.data || []).map((m) => ({
+        id: m.id,
+        name: m.name,
+        location: m.location || "Offshore",
+        role: m.role || "",
+        project: m.project || "",
+      }));
+
+      const subsByTask = new Map();
+      (subRes.data || []).forEach((s) => {
+        if (!subsByTask.has(s.task_id)) subsByTask.set(s.task_id, []);
+        subsByTask.get(s.task_id).push({
+          id: s.id,
+          name: s.name,
+          startDate: s.start_date || "",
+          endDate: s.end_date || "",
+          status: STATUSES.includes(s.status) ? s.status : "To Do",
+          statusHistory: (s.status_history && typeof s.status_history === "object") ? s.status_history : {},
+          remarks: s.remarks || "",
+        });
+      });
+
+      const tasks = (taskRes.data || []).map((t) => ({
+        id: t.id,
+        memberId: t.member_id,
+        entryDate: t.entry_date || getTodayISO(),
+        taskName: t.task_name,
+        subtasks: subsByTask.get(t.id) || [],
+      }));
+      normalizeTasksStatusHistory(tasks);
+
+      const managerNotes = {};
+      (notesRes.data || []).forEach((n) => {
+        if (!n.note_date) return;
+        managerNotes[n.note_date] = {
+          priorities: n.priorities || "",
+          blockers: n.blockers || "",
+          followups: n.followups || "",
+        };
+      });
+
+      const submissionHistory = {};
+      (histRes.data || []).forEach((h) => {
+        if (!h.submission_date || !h.member_id) return;
+        if (!Array.isArray(submissionHistory[h.submission_date])) {
+          submissionHistory[h.submission_date] = [];
+        }
+        if (!submissionHistory[h.submission_date].includes(h.member_id)) {
+          submissionHistory[h.submission_date].push(h.member_id);
+        }
+      });
+
+      if (members.length > 0) {
+        state.members = members;
+      }
+      state.tasks = tasks;
+      state.managerNotes = managerNotes;
+      state.submissionHistory = submissionHistory;
+
+      cloudReady = true;
+      snapshotCloudIdsFromState();
+      saveState(false, false);
+      populateMemberAndPodDropdowns();
+      renderCurrentView();
+      updateSyncBadge("Cloud synced", true);
+      if (showToastOnSuccess) showToast("Synced latest data from Supabase.");
+      return true;
+    } catch (err) {
+      console.error("Failed to load from Supabase:", err);
+      updateSyncBadge("Offline (local cache)", false);
+      if (showToastOnSuccess) showToast("Could not reach Supabase. Showing local cache.");
+      return false;
+    }
+  }
+
+  function scheduleCloudSync() {
+    if (!getSupabaseClient()) return;
+    clearTimeout(cloudSyncTimer);
+    if (!linkedFileHandle) updateSyncBadge("Syncing...", false);
+    cloudSyncTimer = setTimeout(() => {
+      syncStateToSupabase();
+    }, 500);
+  }
+
+  async function syncStateToSupabase() {
+    const sb = getSupabaseClient();
+    if (!sb) return;
+    if (cloudSyncInFlight) {
+      cloudSyncPending = true;
+      return;
+    }
+    cloudSyncInFlight = true;
+    cloudSyncPending = false;
+
+    try {
+      const nowIso = new Date().toISOString();
+
+      // 1. Upsert members
+      const memberRows = (state.members || []).map((m, idx) => ({
+        id: m.id,
+        name: m.name,
+        location: m.location || "Offshore",
+        role: m.role || "",
+        project: m.project || "",
+        sort_order: idx,
+        updated_at: nowIso,
+      }));
+      if (memberRows.length > 0) {
+        const { error } = await sb.from("team_members").upsert(memberRows, { onConflict: "id" });
+        if (error) throw error;
+      }
+
+      // 2. Upsert tasks
+      const taskRows = (state.tasks || []).map((t) => ({
+        id: t.id,
+        member_id: t.memberId,
+        entry_date: t.entryDate || getTodayISO(),
+        task_name: t.taskName || "Untitled Task",
+        updated_at: nowIso,
+      }));
+      if (taskRows.length > 0) {
+        const { error } = await sb.from("tasks").upsert(taskRows, { onConflict: "id" });
+        if (error) throw error;
+      }
+
+      // 3. Upsert subtasks
+      const subtaskRows = [];
+      (state.tasks || []).forEach((t) => {
+        (t.subtasks || []).forEach((s, idx) => {
+          ensureSubtaskStatusHistory(s, t.entryDate || s.startDate || getTodayISO());
+          subtaskRows.push({
+            id: s.id,
+            task_id: t.id,
+            name: s.name || "",
+            start_date: s.startDate || null,
+            end_date: s.endDate || null,
+            status: STATUSES.includes(s.status) ? s.status : "To Do",
+            status_history: s.statusHistory || {},
+            remarks: s.remarks || "",
+            sort_order: idx,
+            updated_at: nowIso,
+          });
+        });
+      });
+      if (subtaskRows.length > 0) {
+        const { error } = await sb.from("subtasks").upsert(subtaskRows, { onConflict: "id" });
+        if (error) throw error;
+      }
+
+      // 4. Upsert manager_notes
+      const noteRows = Object.entries(state.managerNotes || {})
+        .filter(([dt]) => /^\d{4}-\d{2}-\d{2}$/.test(dt))
+        .map(([dt, n]) => ({
+          note_date: dt,
+          priorities: n.priorities || "",
+          blockers: n.blockers || "",
+          followups: n.followups || "",
+          updated_at: nowIso,
+        }));
+      if (noteRows.length > 0) {
+        const { error } = await sb.from("manager_notes").upsert(noteRows, { onConflict: "note_date" });
+        if (error) throw error;
+      }
+
+      // 5. Upsert submission_history
+      const validMemberIds = new Set((state.members || []).map((m) => m.id));
+      const subHistRows = [];
+      Object.entries(state.submissionHistory || {}).forEach(([dt, ids]) => {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(dt) || !Array.isArray(ids)) return;
+        ids.forEach((mId) => {
+          if (validMemberIds.has(mId)) {
+            subHistRows.push({ submission_date: dt, member_id: mId });
+          }
+        });
+      });
+      if (subHistRows.length > 0) {
+        const { error } = await sb.from("submission_history").upsert(subHistRows, {
+          onConflict: "submission_date,member_id",
+          ignoreDuplicates: true,
+        });
+        if (error) throw error;
+      }
+
+      // 6. Delete removed rows (child -> parent order) only after initial cloud load
+      if (cloudReady) {
+        const currentSubIds = new Set(subtaskRows.map((s) => s.id));
+        const deletedSubIds = [...syncedCloudIds.subtasks].filter((id) => !currentSubIds.has(id));
+        if (deletedSubIds.length > 0) {
+          const { error } = await sb.from("subtasks").delete().in("id", deletedSubIds);
+          if (error) throw error;
+        }
+
+        const currentTaskIds = new Set(taskRows.map((t) => t.id));
+        const deletedTaskIds = [...syncedCloudIds.tasks].filter((id) => !currentTaskIds.has(id));
+        if (deletedTaskIds.length > 0) {
+          const { error } = await sb.from("tasks").delete().in("id", deletedTaskIds);
+          if (error) throw error;
+        }
+
+        const currentMemberIds = new Set(memberRows.map((m) => m.id));
+        const deletedMemberIds = [...syncedCloudIds.members].filter((id) => !currentMemberIds.has(id));
+        if (deletedMemberIds.length > 0) {
+          const { error } = await sb.from("team_members").delete().in("id", deletedMemberIds);
+          if (error) throw error;
+        }
+      }
+
+      snapshotCloudIdsFromState();
+      if (!linkedFileHandle) updateSyncBadge("Cloud synced", true);
+    } catch (err) {
+      console.error("Failed to sync to Supabase:", err);
+      if (!linkedFileHandle) updateSyncBadge("Saved locally (sync retry)", false);
+    } finally {
+      cloudSyncInFlight = false;
+      if (cloudSyncPending) {
+        syncStateToSupabase();
+      }
+    }
+  }
+
+  function saveState(showSavedBadge = true, syncCloud = true) {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
     } catch (e) {
       console.error("Failed to save state to localStorage:", e);
     }
-    if (showSavedBadge && !linkedFileHandle) {
+    if (syncCloud) {
+      scheduleCloudSync();
+    } else if (showSavedBadge && !linkedFileHandle) {
       updateSyncBadge("Auto-saved locally", false);
     } else if (linkedFileHandle) {
       updateSyncBadge(`Linked: ${linkedFileHandle.name} (unsaved)`, true);
@@ -2315,7 +2587,7 @@
     state.members = members;
     state.tasks = Array.from(taskMap.values());
     normalizeTasksStatusHistory(state.tasks);
-    saveState(false);
+    saveState(true, true);
     populateMemberAndPodDropdowns();
     renderCurrentView();
   }
@@ -2801,7 +3073,14 @@
       }
     });
 
+    // Cloud refresh button
+    const btnSyncCloud = document.getElementById("btnSyncCloud");
+    if (btnSyncCloud) {
+      btnSyncCloud.addEventListener("click", () => loadFromSupabase(true));
+    }
+
     renderEntryView();
+    loadFromSupabase(false);
   }
 
   document.addEventListener("DOMContentLoaded", init);

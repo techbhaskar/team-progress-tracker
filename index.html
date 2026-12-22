@@ -10,6 +10,8 @@
   <link rel="stylesheet" href="styles.css" />
   <!-- SheetJS for reading/writing real .xlsx Excel files in the browser -->
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <!-- Supabase JS client for shared live cloud persistence -->
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.min.js"></script>
 </head>
 <body>
   <header class="topbar">
@@ -47,10 +49,18 @@
       </nav>
 
       <div class="topbar-actions">
-        <span id="excelStatusBadge" class="sync-pill" title="Local browser auto-save is active">
+        <span id="excelStatusBadge" class="sync-pill" title="Shared Supabase cloud sync">
           <span class="sync-dot"></span>
-          <span class="sync-text">Auto-saved</span>
+          <span class="sync-text">Connecting...</span>
         </span>
+
+        <button type="button" id="btnSyncCloud" class="btn btn-ghost btn-icon" title="Refresh latest data from Supabase" aria-label="Refresh from cloud">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="23 4 23 10 17 10"></polyline>
+            <polyline points="1 20 1 14 7 14"></polyline>
+            <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path>
+          </svg>
+        </button>
 
         <button id="btnSaveLinked" class="btn btn-success btn-sm hidden" title="Save changes directly to linked .xlsx">
           Save .xlsx
