@@ -45,6 +45,9 @@
         <button class="tab-btn" id="tabStandupBtn" data-view="standup" role="tab" aria-selected="false">Stand-up (13)</button>
         <button class="tab-btn" data-view="board" role="tab" aria-selected="false">Task Board</button>
         <button class="tab-btn" data-view="manager" role="tab" aria-selected="false">Manager View</button>
+        <button class="tab-btn" id="tabAttendanceBtn" data-view="attendance" role="tab" aria-selected="false">
+          Attendance <span id="tabMissedBadge" class="tab-missed-badge hidden" title="Missed today">0</span>
+        </button>
       </nav>
 
       <div class="topbar-actions">
@@ -322,6 +325,7 @@
             <p class="hint" id="managerDateSubtitle">Daily health check across all projects and team members</p>
           </div>
           <div class="inline-controls">
+            <button type="button" id="btnOpenAttendanceFromManager" class="btn btn-secondary btn-sm">Missed Today / Attendance</button>
             <button type="button" id="btnCopyDailySummary" class="btn btn-primary btn-sm">Copy Daily Summary</button>
             <button type="button" id="btnManagerExport" class="btn btn-secondary btn-sm">Export .xlsx</button>
           </div>
@@ -441,6 +445,106 @@
               <label for="noteFollowups">Follow-ups / 1:1 Notes</label>
               <textarea id="noteFollowups" rows="3" placeholder="e.g., Check in with Intern on onboarding task..."></textarea>
             </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== VIEW 5: MISSED TODAY / DAILY ATTENDANCE ==================== -->
+      <section id="view-attendance" class="view">
+        <div class="manager-header-bar card">
+          <div>
+            <h2>Missed Today &amp; Daily Attendance</h2>
+            <p class="hint" id="attendanceSubtitle">Track daily check-ins, missed updates, and attendance streaks</p>
+          </div>
+          <div class="inline-controls">
+            <button type="button" id="btnCopyMissedList" class="btn btn-primary btn-sm">Copy Missed List</button>
+            <button type="button" id="btnAttendanceExport" class="btn btn-secondary btn-sm">Export .xlsx</button>
+          </div>
+        </div>
+
+        <div class="kpi-grid attendance-kpi-grid" id="attendanceKpis"></div>
+
+        <!-- Filters & Date Controls -->
+        <div class="filter-bar card attendance-filter-bar">
+          <div class="filter-group filter-auto">
+            <label for="attendanceDateInput">Selected Date</label>
+            <div class="date-nav-controls">
+              <button type="button" id="btnAttPrevDay" class="btn btn-secondary btn-sm" title="Previous day">&lsaquo; Prev</button>
+              <input type="date" id="attendanceDateInput" class="select-sm" aria-label="Select attendance date" />
+              <button type="button" id="btnAttToday" class="btn btn-secondary btn-sm">Today</button>
+              <button type="button" id="btnAttNextDay" class="btn btn-secondary btn-sm" title="Next day">Next &rsaquo;</button>
+            </div>
+          </div>
+
+          <div class="filter-group">
+            <label for="attendanceRangeSelect">Window</label>
+            <select id="attendanceRangeSelect">
+              <option value="7">Last 7 Workdays</option>
+              <option value="14" selected>Last 14 Workdays</option>
+              <option value="30">Last 30 Days</option>
+            </select>
+          </div>
+
+          <div class="filter-group">
+            <label for="attendancePodFilter">Project / Role</label>
+            <select id="attendancePodFilter">
+              <option value="ALL">All Projects / Roles</option>
+            </select>
+          </div>
+
+          <div class="filter-group">
+            <label for="attendanceStatusFilter">Selected Day Status</label>
+            <select id="attendanceStatusFilter">
+              <option value="ALL">All Members</option>
+              <option value="MISSED">Missed Only</option>
+              <option value="SUBMITTED">Submitted Only</option>
+            </select>
+          </div>
+
+          <div class="filter-group filter-grow">
+            <label for="attendanceSearch">Search</label>
+            <input type="text" id="attendanceSearch" placeholder="Find member or project..." />
+          </div>
+
+          <div class="filter-group filter-auto">
+            <label>&nbsp;</label>
+            <label class="checkbox-pill" for="attendanceHideWeekends">
+              <input type="checkbox" id="attendanceHideWeekends" checked />
+              <span>Hide weekends</span>
+            </label>
+          </div>
+        </div>
+
+        <!-- Missed Spotlight Card -->
+        <div class="card attendance-spotlight">
+          <div class="card-header">
+            <div>
+              <h2 id="attendanceMissedHeading">Missed Updates</h2>
+              <p class="hint" id="attendanceMissedSubtext">Members with no submission recorded for the selected date</p>
+            </div>
+            <div class="inline-controls">
+              <span id="attendanceWeekendTag" class="weekend-badge hidden">Weekend</span>
+              <span id="attendanceMissedCountBadge" class="update-badge no">0 missed</span>
+            </div>
+          </div>
+          <div id="attendanceMissedGrid" class="missed-member-grid"></div>
+        </div>
+
+        <!-- Daily Attendance Matrix -->
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2>Daily Attendance Matrix</h2>
+              <p class="hint">Click any date header to inspect that day, or click any cell to view logged tasks</p>
+            </div>
+            <div class="attendance-legend">
+              <span class="legend-item"><span class="att-mark yes">✓</span> Submitted</span>
+              <span class="legend-item"><span class="att-mark missed">✕</span> Missed</span>
+              <span class="legend-item"><span class="att-mark weekend">—</span> Weekend</span>
+            </div>
+          </div>
+          <div class="attendance-matrix-scroll">
+            <table class="attendance-matrix" id="attendanceMatrixTable"></table>
           </div>
         </div>
       </section>

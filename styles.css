@@ -2483,3 +2483,316 @@ input[readonly] {
     min-width: 0;
   }
 }
+
+/* ==================== MISSED TODAY / DAILY ATTENDANCE VIEW ==================== */
+.tab-missed-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  margin-left: 4px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 700;
+  background: var(--danger);
+  color: #fff;
+  line-height: 1;
+}
+
+.attendance-kpi-grid {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.checkbox-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 11px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  user-select: none;
+  white-space: nowrap;
+}
+
+.checkbox-pill input[type="checkbox"] {
+  width: 14px;
+  height: 14px;
+  accent-color: var(--primary);
+  cursor: pointer;
+}
+
+.attendance-spotlight {
+  border-left: 3px solid var(--danger);
+}
+
+.attendance-spotlight.all-clear {
+  border-left-color: var(--success);
+}
+
+.attendance-spotlight.is-weekend-day {
+  border-left-color: var(--warning);
+}
+
+.missed-member-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(265px, 1fr));
+  gap: 10px;
+}
+
+.missed-member-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--danger-soft);
+  border: 1px solid var(--danger-border);
+  transition: transform 0.12s ease, box-shadow 0.12s ease;
+}
+
+.missed-member-card:hover {
+  transform: translateY(-1px);
+  box-shadow: var(--shadow-xs);
+}
+
+.missed-member-card.is-weekend-card {
+  background: var(--weekend-cell-bg);
+  border-color: var(--weekend-border);
+}
+
+.missed-member-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.missed-member-info {
+  min-width: 0;
+}
+
+.missed-member-name {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.missed-member-meta {
+  font-size: 11px;
+  color: var(--muted);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 2px;
+}
+
+.missed-streak-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 700;
+  background: var(--danger);
+  color: #fff;
+}
+
+.attendance-legend {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.attendance-matrix-scroll {
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+.attendance-matrix {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 12px;
+}
+
+.attendance-matrix th,
+.attendance-matrix td {
+  padding: 8px 7px;
+  border-bottom: 1px solid var(--border);
+  border-right: 1px solid var(--border);
+  text-align: center;
+  vertical-align: middle;
+  white-space: nowrap;
+}
+
+.attendance-matrix tr:last-child td {
+  border-bottom: none;
+}
+
+.attendance-matrix th:last-child,
+.attendance-matrix td:last-child {
+  border-right: none;
+}
+
+.attendance-matrix thead th {
+  background: var(--surface-subtle);
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 700;
+  position: sticky;
+  top: 0;
+  z-index: 4;
+}
+
+.attendance-matrix .att-sticky-member {
+  position: sticky;
+  left: 0;
+  z-index: 3;
+  background: var(--surface);
+  text-align: left;
+  min-width: 210px;
+  padding: 8px 12px;
+  border-right: 2px solid var(--border-strong);
+}
+
+.attendance-matrix thead .att-sticky-member {
+  z-index: 6;
+  background: var(--surface-subtle);
+}
+
+.attendance-matrix tbody tr:hover td {
+  background: var(--surface-hover);
+}
+
+.attendance-matrix tbody tr:hover td.att-sticky-member {
+  background: var(--surface-hover);
+}
+
+.attendance-matrix th.is-selected-col,
+.attendance-matrix td.is-selected-col {
+  background: color-mix(in srgb, var(--primary-soft) 55%, var(--surface));
+}
+
+.attendance-matrix th.is-weekend,
+.attendance-matrix td.is-weekend {
+  background: var(--weekend-cell-bg);
+}
+
+.att-member-cell {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.att-member-sub {
+  font-size: 10.5px;
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.att-rate-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.att-rate-pill.good {
+  background: var(--success-soft);
+  color: var(--success);
+}
+
+.att-rate-pill.warn {
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+
+.att-rate-pill.bad {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.att-cell-btn {
+  border: none;
+  background: transparent;
+  padding: 0;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.att-mark {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 800;
+  transition: transform 0.1s ease;
+}
+
+.att-cell-btn:hover .att-mark {
+  transform: scale(1.1);
+}
+
+.att-mark.yes {
+  background: var(--success-soft);
+  color: var(--success);
+  border: 1px solid var(--success-border);
+}
+
+.att-mark.missed {
+  background: var(--danger-soft);
+  color: var(--danger);
+  border: 1px solid var(--danger-border);
+}
+
+.att-mark.weekend {
+  background: var(--weekend-head-bg);
+  color: var(--weekend-text);
+  font-weight: 600;
+}
+
+@media (max-width: 1100px) {
+  .attendance-kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 680px) {
+  .missed-member-grid {
+    grid-template-columns: 1fr;
+  }
+  .attendance-matrix .att-sticky-member {
+    min-width: 165px;
+  }
+}

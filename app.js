@@ -698,10 +698,11 @@
     if (!listEl) return;
 
     const today = getTodayISO();
-    const updatedSet = new Set(state.tasks.filter((t) => t.entryDate === today).map((t) => t.memberId));
+    const updatedSet = getSubmittedMemberIdsForDate(today);
     if (summaryEl) {
       summaryEl.textContent = `${updatedSet.size} / ${state.members.length} updated today`;
     }
+    updateAttendanceTabBadge();
 
     const activeMemberId = document.getElementById("entryMemberSelect").value;
     const query = (searchEl ? searchEl.value : "").trim().toLowerCase();
@@ -761,6 +762,7 @@
       setTimeout(() => scrollSheetToToday(false), 30);
     }
     if (viewName === "manager") renderManagerView();
+    if (viewName === "attendance") renderAttendanceView();
   }
 
   // ---- Populate Dropdowns ----
@@ -770,12 +772,14 @@
     const standupPodSelect = document.getElementById("standupPodFilter");
     const boardPodSelect = document.getElementById("boardPodFilter");
     const sheetPodSelect = document.getElementById("sheetPodFilter");
+    const attendancePodSelect = document.getElementById("attendancePodFilter");
 
     const prevEntry = entrySelect.value;
     const prevBoardMember = boardMemberSelect.value;
     const prevStandupPod = standupPodSelect.value;
     const prevBoardPod = boardPodSelect.value;
     const prevSheetPod = sheetPodSelect ? sheetPodSelect.value : "ALL";
+    const prevAttendancePod = attendancePodSelect ? attendancePodSelect.value : "ALL";
 
     entrySelect.innerHTML = state.members
       .map((m) => `<option value="${escapeHtml(m.id)}">${escapeHtml(m.name)} (${escapeHtml(getMemberProjectOrRole(m))})</option>`)
@@ -796,8 +800,10 @@
     standupPodSelect.innerHTML = groupOpts;
     boardPodSelect.innerHTML = groupOpts;
     if (sheetPodSelect) sheetPodSelect.innerHTML = groupOpts;
+    if (attendancePodSelect) attendancePodSelect.innerHTML = groupOpts;
     if (prevStandupPod) standupPodSelect.value = prevStandupPod;
     if (prevBoardPod) boardPodSelect.value = prevBoardPod;
+    if (attendancePodSelect && prevAttendancePod) attendancePodSelect.value = prevAttendancePod;
     if (sheetPodSelect && prevSheetPod) sheetPodSelect.value = prevSheetPod;
 
     document.getElementById("btnTeamSettings").textContent = `Team (${state.members.length})`;
@@ -1880,7 +1886,7 @@
     if (dateSub) dateSub.textContent = `Daily health check for ${today} across ${state.members.length} team members`;
     if (logDate) logDate.textContent = today;
 
-    const updatedSet = new Set(state.tasks.filter((t) => t.entryDate === today).map((t) => t.memberId));
+    const updatedSet = getSubmittedMemberIdsForDate(today);
     const pendingMembers = state.members.filter((m) => !updatedSet.has(m.id));
 
     const overdueItems = [];
@@ -2182,6 +2188,375 @@
         renderManagerDayTracker();
       });
     });
+  }
+
+  // ---- VIEW 5: MISSED TODAY / DAILY ATTENDANCE ----
+  function updateAttendanceTabBadge() {
+    const badge = document.getElementById("tabMissedBadge");
+    if (!badge) return;
+    const today = getTodayISO();
+    if (isWeekendISO(today)) {
+      badge.classList.add("hidden");
+      return;
+    }
+    const submittedToday = getSubmittedMemberIdsForDate(today);
+    const missedCount = state.members.filter((m) => !submittedToday.has(m.id)).length;
+    badge.textContent = String(missedCount);
+    badge.classList.toggle("hidden", missedCount === 0);
+  }
+
+  function getMemberLastSubmittedDate(memberId, upToDateIso = getTodayISO()) {
+    let latest = "";
+    Object.entries(state.submissionHistory || {}).forEach(([dt, ids]) => {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(dt) || dt > upToDateIso) return;
+      if (Array.isArray(ids) && ids.includes(memberId) && dt > latest) {
+        latest = dt;
+      }
+    });
+    state.tasks.forEach((t) => {
+      if (t.memberId === memberId && t.entryDate && t.entryDate <= upToDateIso && t.entryDate > latest) {
+        latest = t.entryDate;
+      }
+    });
+    return latest;
+  }
+
+  function getMemberConsecutiveMissedWorkdays(memberId, endDateIso) {
+    let streak = 0;
+    let cursor = endDateIso;
+    for (let i = 0; i < 45; i++) {
+      if (!isWeekendISO(cursor)) {
+        const subSet = getSubmittedMemberIdsForDate(cursor);
+        if (subSet.has(memberId)) break;
+        streak++;
+      }
+      cursor = addDaysISO(cursor, -1);
+    }
+    return streak;
+  }
+
+  function getAttendanceDateRange(endDateIso, rangeVal, hideWeekends) {
+    const count = Number(rangeVal) || 14;
+    const dates = [];
+    let cursor = endDateIso;
+    if (hideWeekends) {
+      let guard = 0;
+      while (dates.length < count && guard < 90) {
+        if (!isWeekendISO(cursor)) dates.unshift(cursor);
+        cursor = addDaysISO(cursor, -1);
+        guard++;
+      }
+      // If selected date itself is a weekend, keep it visible at the end so user sees what they selected
+      if (isWeekendISO(endDateIso) && !dates.includes(endDateIso)) {
+        dates.push(endDateIso);
+      }
+    } else {
+      for (let i = 0; i < count; i++) {
+        dates.unshift(addDaysISO(endDateIso, -i));
+      }
+    }
+    return dates;
+  }
+
+  function renderAttendanceView() {
+    const dateInput = document.getElementById("attendanceDateInput");
+    const rangeSelect = document.getElementById("attendanceRangeSelect");
+    const podFilterEl = document.getElementById("attendancePodFilter");
+    const statusFilterEl = document.getElementById("attendanceStatusFilter");
+    const searchEl = document.getElementById("attendanceSearch");
+    const hideWeekendsEl = document.getElementById("attendanceHideWeekends");
+
+    const kpisEl = document.getElementById("attendanceKpis");
+    const subtitleEl = document.getElementById("attendanceSubtitle");
+    const missedHeadingEl = document.getElementById("attendanceMissedHeading");
+    const missedSubtextEl = document.getElementById("attendanceMissedSubtext");
+    const missedCountBadgeEl = document.getElementById("attendanceMissedCountBadge");
+    const weekendTagEl = document.getElementById("attendanceWeekendTag");
+    const spotlightCard = document.querySelector("#view-attendance .attendance-spotlight");
+    const missedGridEl = document.getElementById("attendanceMissedGrid");
+    const matrixTableEl = document.getElementById("attendanceMatrixTable");
+    if (!dateInput || !matrixTableEl) return;
+
+    const today = getTodayISO();
+    if (!dateInput.value) dateInput.value = today;
+    const selectedDate = dateInput.value;
+    const selectedWd = getWeekdayShort(selectedDate);
+    const selectedIsWeekend = isWeekendISO(selectedDate);
+    const rangeVal = rangeSelect ? rangeSelect.value : "14";
+    const podFilter = podFilterEl ? podFilterEl.value : "ALL";
+    const statusFilter = statusFilterEl ? statusFilterEl.value : "ALL";
+    const query = (searchEl ? searchEl.value : "").trim().toLowerCase();
+    const hideWeekends = hideWeekendsEl ? hideWeekendsEl.checked : true;
+
+    const dates = getAttendanceDateRange(selectedDate, rangeVal, hideWeekends);
+    const workdaysInRange = dates.filter((d) => !isWeekendISO(d));
+    const dateSubmittedMap = new Map(dates.map((d) => [d, getSubmittedMemberIdsForDate(d)]));
+    const selectedSubmittedSet = getSubmittedMemberIdsForDate(selectedDate);
+
+    // Filter members by project + search (for both KPIs/spotlight and matrix)
+    const baseMembers = state.members.filter((m) => {
+      const group = getMemberProjectOrRole(m);
+      if (podFilter !== "ALL" && group !== podFilter) return false;
+      if (query) {
+        const hay = `${m.name} ${group} ${m.role || ""} ${m.location || ""}`.toLowerCase();
+        if (!hay.includes(query)) return false;
+      }
+      return true;
+    });
+
+    const missedOnSelected = baseMembers.filter((m) => !selectedSubmittedSet.has(m.id));
+    const submittedOnSelected = baseMembers.filter((m) => selectedSubmittedSet.has(m.id));
+
+    // Compute attendance stats across workdaysInRange
+    let totalWorkdaySlots = 0;
+    let totalWorkdaySubmitted = 0;
+    let repeatMissCount = 0;
+    const memberStats = new Map();
+
+    baseMembers.forEach((m) => {
+      let mSub = 0;
+      let mMissed = 0;
+      workdaysInRange.forEach((d) => {
+        totalWorkdaySlots++;
+        if (dateSubmittedMap.get(d).has(m.id)) {
+          mSub++;
+          totalWorkdaySubmitted++;
+        } else {
+          mMissed++;
+        }
+      });
+      const rate = workdaysInRange.length ? Math.round((mSub / workdaysInRange.length) * 100) : 100;
+      const streak = getMemberConsecutiveMissedWorkdays(m.id, selectedDate);
+      const lastSub = getMemberLastSubmittedDate(m.id, selectedDate);
+      if (mMissed >= 2) repeatMissCount++;
+      memberStats.set(m.id, { submitted: mSub, missed: mMissed, rate, streak, lastSub });
+    });
+
+    const selectedRate = baseMembers.length ? Math.round((submittedOnSelected.length / baseMembers.length) * 100) : 0;
+    const avgRate = totalWorkdaySlots ? Math.round((totalWorkdaySubmitted / totalWorkdaySlots) * 100) : 100;
+
+    if (subtitleEl) {
+      subtitleEl.textContent = `${selectedDate} (${selectedWd}) — ${submittedOnSelected.length} submitted, ${missedOnSelected.length} missed out of ${baseMembers.length} member(s)`;
+    }
+
+    if (kpisEl) {
+      kpisEl.innerHTML = `
+        <div class="kpi-card">
+          <div class="kpi-label">Missed on ${escapeHtml(formatShortDate(selectedDate))}</div>
+          <div class="kpi-value ${missedOnSelected.length && !selectedIsWeekend ? "danger" : "success"}">${missedOnSelected.length} / ${baseMembers.length}</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Submitted on ${escapeHtml(formatShortDate(selectedDate))}</div>
+          <div class="kpi-value primary">${submittedOnSelected.length} / ${baseMembers.length} <span style="font-size:13px;font-weight:600;color:var(--muted);">(${selectedRate}%)</span></div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Avg Workday Attendance</div>
+          <div class="kpi-value ${avgRate >= 80 ? "success" : "primary"}">${avgRate}% <span style="font-size:12px;font-weight:600;color:var(--muted);">(${workdaysInRange.length}d)</span></div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">2+ Missed Workdays</div>
+          <div class="kpi-value ${repeatMissCount ? "danger" : "success"}">${repeatMissCount}</div>
+        </div>
+      `;
+    }
+
+    // Missed Spotlight Card
+    if (missedHeadingEl) {
+      missedHeadingEl.textContent =
+        selectedDate === today
+          ? `Missed Today (${selectedDate}, ${selectedWd})`
+          : `Missed on ${selectedDate} (${selectedWd})`;
+    }
+    if (missedSubtextEl) {
+      missedSubtextEl.textContent = selectedIsWeekend
+        ? "This date falls on a weekend — no daily check-in expected."
+        : "Members with no submission recorded in Supabase / local history for this date.";
+    }
+    if (weekendTagEl) weekendTagEl.classList.toggle("hidden", !selectedIsWeekend);
+    if (missedCountBadgeEl) {
+      missedCountBadgeEl.textContent = `${missedOnSelected.length} missed`;
+      missedCountBadgeEl.className = `update-badge ${missedOnSelected.length === 0 || selectedIsWeekend ? "yes" : "no"}`;
+    }
+    if (spotlightCard) {
+      spotlightCard.classList.toggle("all-clear", missedOnSelected.length === 0 && !selectedIsWeekend);
+      spotlightCard.classList.toggle("is-weekend-day", selectedIsWeekend);
+    }
+
+    if (missedGridEl) {
+      if (baseMembers.length === 0) {
+        missedGridEl.innerHTML = `<div class="empty-state">No team members match the current filter.</div>`;
+      } else if (missedOnSelected.length === 0) {
+        missedGridEl.innerHTML = `<div class="hint" style="color:var(--success);font-weight:600;">All ${baseMembers.length} matching team members submitted on ${escapeHtml(selectedDate)}!</div>`;
+      } else {
+        // Sort missed members by longest missed streak first
+        const sortedMissed = [...missedOnSelected].sort((a, b) => {
+          const sa = memberStats.get(a.id)?.streak || 0;
+          const sb = memberStats.get(b.id)?.streak || 0;
+          return sb - sa;
+        });
+
+        missedGridEl.innerHTML = sortedMissed
+          .map((m) => {
+            const st = memberStats.get(m.id) || { streak: 0, lastSub: "" };
+            const lastText = st.lastSub ? `Last: ${st.lastSub}` : "No prior submission";
+            return `
+              <div class="missed-member-card ${selectedIsWeekend ? "is-weekend-card" : ""}">
+                <div class="missed-member-left">
+                  <span class="avatar avatar-sm" style="${getAvatarStyle(m.name)}">${escapeHtml(getInitials(m.name))}</span>
+                  <div class="missed-member-info">
+                    <div class="missed-member-name" title="${escapeHtml(m.name)}">${escapeHtml(m.name)}</div>
+                    <div class="missed-member-meta">
+                      <span>${escapeHtml(getMemberProjectOrRole(m))}</span>
+                      <span>&bull;</span>
+                      <span>${escapeHtml(lastText)}</span>
+                      ${!selectedIsWeekend && st.streak >= 2 ? `<span class="missed-streak-tag">${st.streak}d streak</span>` : ""}
+                    </div>
+                  </div>
+                </div>
+                <button type="button" class="btn btn-secondary btn-sm btn-att-open" data-member-id="${escapeHtml(m.id)}">Open</button>
+              </div>
+            `;
+          })
+          .join("");
+      }
+    }
+
+    // Apply Selected Day Status filter for the matrix rows
+    const matrixMembers = baseMembers.filter((m) => {
+      const didSubmit = selectedSubmittedSet.has(m.id);
+      if (statusFilter === "MISSED" && didSubmit) return false;
+      if (statusFilter === "SUBMITTED" && !didSubmit) return false;
+      return true;
+    });
+
+    const dateHeaders = dates
+      .map((d) => {
+        const wknd = isWeekendISO(d);
+        const wd = getWeekdayShort(d);
+        const isSel = d === selectedDate;
+        return `
+          <th class="${wknd ? "is-weekend" : ""} ${isSel ? "is-selected-col" : ""}">
+            <button type="button" class="matrix-date-btn ${isSel ? "selected" : ""} ${wknd ? "is-weekend" : ""}" data-date="${d}" title="${d} (${wd})${wknd ? " — Weekend" : ""}">
+              <span class="matrix-date-num">${escapeHtml(formatShortDate(d))}</span>
+              <span class="matrix-date-wd">${escapeHtml(wd)}</span>
+            </button>
+          </th>
+        `;
+      })
+      .join("");
+
+    const matrixRowsHtml =
+      matrixMembers.length === 0
+        ? `<tr><td colspan="${dates.length + 4}" class="empty-state">No members match this filter for ${escapeHtml(selectedDate)}.</td></tr>`
+        : matrixMembers
+            .map((m) => {
+              const st = memberStats.get(m.id) || { submitted: 0, missed: 0, rate: 0, lastSub: "" };
+              const rateCls = st.rate >= 85 ? "good" : st.rate >= 60 ? "warn" : "bad";
+              const dayCells = dates
+                .map((d) => {
+                  const wknd = isWeekendISO(d);
+                  const isSel = d === selectedDate;
+                  const ok = dateSubmittedMap.get(d).has(m.id);
+                  const markCls = ok ? "yes" : wknd ? "weekend" : "missed";
+                  const markTxt = ok ? "✓" : wknd ? "—" : "✕";
+                  const tip = `${m.name} on ${d} (${getWeekdayShort(d)}): ${ok ? "Submitted" : wknd ? "Weekend" : "Missed"} — click for details`;
+                  return `
+                    <td class="${wknd ? "is-weekend" : ""} ${isSel ? "is-selected-col" : ""}">
+                      <button type="button" class="att-cell-btn" data-member-id="${escapeHtml(m.id)}" data-date="${d}" title="${escapeHtml(tip)}">
+                        <span class="att-mark ${markCls}">${markTxt}</span>
+                      </button>
+                    </td>
+                  `;
+                })
+                .join("");
+
+              return `
+                <tr>
+                  <td class="att-sticky-member">
+                    <div class="att-member-cell">
+                      <span class="avatar avatar-sm" style="${getAvatarStyle(m.name)}">${escapeHtml(getInitials(m.name))}</span>
+                      <div>
+                        <div>${escapeHtml(m.name)}</div>
+                        <div class="att-member-sub">${escapeHtml(getMemberProjectOrRole(m))}</div>
+                      </div>
+                    </div>
+                  </td>
+                  <td><span class="att-rate-pill ${rateCls}">${st.rate}%</span></td>
+                  <td><strong style="color:${st.missed ? "var(--danger)" : "var(--success)"};">${st.missed}</strong></td>
+                  <td style="color:var(--muted);font-size:11.5px;">${escapeHtml(st.lastSub || "—")}</td>
+                  ${dayCells}
+                </tr>
+              `;
+            })
+            .join("");
+
+    matrixTableEl.innerHTML = `
+      <thead>
+        <tr>
+          <th class="att-sticky-member">Team Member</th>
+          <th title="Workday attendance rate in window">Rate</th>
+          <th title="Missed workdays in window">Missed</th>
+          <th title="Most recent submission on or before selected date">Last Update</th>
+          ${dateHeaders}
+        </tr>
+      </thead>
+      <tbody>${matrixRowsHtml}</tbody>
+    `;
+
+    // Wire interactions
+    document.querySelectorAll("#view-attendance .btn-att-open").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.getElementById("entryMemberSelect").value = btn.dataset.memberId;
+        switchView("entry");
+      });
+    });
+
+    matrixTableEl.querySelectorAll(".matrix-date-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        dateInput.value = btn.dataset.date;
+        renderAttendanceView();
+      });
+    });
+
+    matrixTableEl.querySelectorAll(".att-cell-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        openSheetCellModal(btn.dataset.memberId, btn.dataset.date);
+      });
+    });
+  }
+
+  function copyMissedMembersToClipboard() {
+    const dateInput = document.getElementById("attendanceDateInput");
+    const podFilter = document.getElementById("attendancePodFilter")?.value || "ALL";
+    const selectedDate = (dateInput && dateInput.value) || getTodayISO();
+    const submittedSet = getSubmittedMemberIdsForDate(selectedDate);
+
+    const missed = state.members.filter((m) => {
+      if (podFilter !== "ALL" && getMemberProjectOrRole(m) !== podFilter) return false;
+      return !submittedSet.has(m.id);
+    });
+
+    const lines = [];
+    lines.push(`Daily Update Check — ${selectedDate} (${getWeekdayShort(selectedDate)})`);
+    if (missed.length === 0) {
+      lines.push("All team members have submitted their daily update!");
+    } else {
+      lines.push(`Pending / Missed (${missed.length}):`);
+      missed.forEach((m) => {
+        const lastSub = getMemberLastSubmittedDate(m.id, selectedDate);
+        lines.push(`- ${m.name} (${getMemberProjectOrRole(m)})${lastSub ? ` — last update: ${lastSub}` : ""}`);
+      });
+    }
+
+    const text = lines.join("\n");
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(
+        () => showToast(`Copied ${missed.length} missed member(s) to clipboard!`),
+        () => showToast("Could not copy automatically.")
+      );
+    } else {
+      prompt("Copy missed list:", text);
+    }
   }
 
   function copyDailySummaryToClipboard() {
@@ -2772,6 +3147,7 @@
     if (view === "board") renderBoardView();
     if (view === "sheet") renderSheetView();
     if (view === "manager") renderManagerView();
+    if (view === "attendance") renderAttendanceView();
   }
 
   // ---- INIT & EVENT LISTENERS ----
@@ -2922,6 +3298,55 @@
     document.getElementById("noteFollowups").addEventListener("input", saveManagerNotes);
     document.getElementById("btnCopyDailySummary").addEventListener("click", copyDailySummaryToClipboard);
     document.getElementById("btnManagerExport").addEventListener("click", exportExcelDownload);
+    const btnOpenAttFromMgr = document.getElementById("btnOpenAttendanceFromManager");
+    if (btnOpenAttFromMgr) {
+      btnOpenAttFromMgr.addEventListener("click", () => switchView("attendance"));
+    }
+
+    // Missed Today / Daily Attendance view controls
+    const attDateInput = document.getElementById("attendanceDateInput");
+    const attRangeSelect = document.getElementById("attendanceRangeSelect");
+    const attPodFilter = document.getElementById("attendancePodFilter");
+    const attStatusFilter = document.getElementById("attendanceStatusFilter");
+    const attSearch = document.getElementById("attendanceSearch");
+    const attHideWeekends = document.getElementById("attendanceHideWeekends");
+
+    if (attDateInput) {
+      attDateInput.value = getTodayISO();
+      attDateInput.addEventListener("change", renderAttendanceView);
+    }
+    if (attRangeSelect) attRangeSelect.addEventListener("change", renderAttendanceView);
+    if (attPodFilter) attPodFilter.addEventListener("change", renderAttendanceView);
+    if (attStatusFilter) attStatusFilter.addEventListener("change", renderAttendanceView);
+    if (attSearch) attSearch.addEventListener("input", renderAttendanceView);
+    if (attHideWeekends) attHideWeekends.addEventListener("change", renderAttendanceView);
+
+    const btnAttPrev = document.getElementById("btnAttPrevDay");
+    const btnAttNext = document.getElementById("btnAttNextDay");
+    const btnAttToday = document.getElementById("btnAttToday");
+    const btnCopyMissed = document.getElementById("btnCopyMissedList");
+    const btnAttExport = document.getElementById("btnAttendanceExport");
+
+    if (btnAttPrev) {
+      btnAttPrev.addEventListener("click", () => {
+        attDateInput.value = addDaysISO(attDateInput.value || getTodayISO(), -1);
+        renderAttendanceView();
+      });
+    }
+    if (btnAttNext) {
+      btnAttNext.addEventListener("click", () => {
+        attDateInput.value = addDaysISO(attDateInput.value || getTodayISO(), 1);
+        renderAttendanceView();
+      });
+    }
+    if (btnAttToday) {
+      btnAttToday.addEventListener("click", () => {
+        attDateInput.value = getTodayISO();
+        renderAttendanceView();
+      });
+    }
+    if (btnCopyMissed) btnCopyMissed.addEventListener("click", copyMissedMembersToClipboard);
+    if (btnAttExport) btnAttExport.addEventListener("click", exportExcelDownload);
 
     // Day-by-Day Submission Tracker controls
     const histDateInput = document.getElementById("managerHistoryDate");
